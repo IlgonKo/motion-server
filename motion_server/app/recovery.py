@@ -1,5 +1,6 @@
 import time
 
+from motion_server.app.axis_preparation import clear_axis_controlwords, prepare_axes
 from motion_server.app.cycle import exchange
 from motion_server.app.session import ServerRuntimeState, session_from_state
 from motion_server.app.startup import (
@@ -85,6 +86,7 @@ def reconnect_runtime(runtime, state):
             raise TimeoutError(
                 f"Bus reconnect exceeded {timeout:.3f} seconds"
             )
+        prepare_axes(runtime, deadline=started_at + timeout)
     except Exception as exception:
         try:
             runtime.close()
@@ -165,6 +167,7 @@ def restart_axis_runtime(runtime, state, axis_index):
             raise TimeoutError(
                 f"Axis restart exceeded {timeout:.3f} seconds"
             )
+        prepare_axes(runtime, deadline=deadline)
     except Exception as exception:
         if not operational:
             try:
@@ -244,6 +247,7 @@ def _restore_process_image(
     remaining = deadline - time.monotonic()
     if remaining <= 0.0:
         raise TimeoutError("EtherCAT operational transition timed out")
+    clear_axis_controlwords(runtime)
     runtime.enter_operational(timeout_s=remaining)
     _wait_for_stable_processdata(runtime, deadline)
     runtime.sync_trajectory_to_actual_positions()

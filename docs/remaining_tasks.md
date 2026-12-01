@@ -953,3 +953,16 @@ Tech Debt 상태 값은 `open`, `in_progress`, `complete`를 사용한다.
   - Stop·Disable·Jog 정지 요청을 유지하며 CSP 변경은 제외한다.
   - API 문서와 정지/운전/복구 경계 회귀 검증이 완료된다.
 - 상세: [TD-046 기술 명세](tasks/td/TD-046-motion-command-standstill-admission.md)
+
+### TD-047 최초 기동·재연결의 축 준비 전이 및 명시적 Enable/Fault Reset
+
+- 상태: `in_progress`
+- 우선순위: 높음
+- 진행: 구현 및 자동 검증 144개 통과. Soft ESC 수동 검증은 사용자가 별도 수행 예정.
+- 요약: 최초 기동·재연결은 정상 축을 Switched On까지만 준비하며 Enable과 Drive Fault Reset은 사용자 명령으로만 수행한다.
+- 완료 조건:
+  - 최초 기동·두 reconnect 경로와 공유 Restart 경로에서 자동 Enable/Fault Reset이 없다.
+  - Fault 축을 유지하면서 정상 축만 준비하고 Bus 복구와 축 복구를 구분한다.
+  - 이전 Controlword 재전송, 준비 timeout·중간 Fault 및 명시적 사용자 복구/Enable을 검증한다.
+  - 관련 테스트와 문서를 갱신하고 수동 검증 범위와 미실시 항목을 기록한다.
+- 상세: [TD-047 기술 명세](tasks/td/TD-047-axis-startup-recovery-preparation.md)

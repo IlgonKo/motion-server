@@ -29,6 +29,14 @@ def connect(runtime):
     if (root/'bus-fail').exists(): raise EtherCATDiscoveryException('mock-test', 1, -1)
     original(runtime)
 server.connect_bus = connect
+from motion_server.failure import CommunicationException
+monitor_update = server.RuntimeDiagnosticMonitor.update
+def update(self, runtime, **kwargs):
+    if (root/'disconnect-bus').exists():
+        (root/'disconnect-bus').unlink()
+        raise CommunicationException('test_bus_disconnected')
+    return monitor_update(self, runtime, **kwargs)
+server.RuntimeDiagnosticMonitor.update = update
 save = ParameterStore.save
 def slow_save(self, *args):
     (root/'saving').touch()
@@ -81,6 +89,9 @@ PYSOEM_CYCLE_TIME=0.01
                     response = client.request({'cmd': cmd, **args})
                     self.assertEqual(response['result'], 'success', response)
                     return response.get('data', {})
+                def assert_prepared():
+                    status = request('system/axis/status', axis=0)
+                    self.assertEqual(status['statusword'] & 0x006F, 0x0023, status)
                 def sessions():
                     path = root/'sessions.jsonl'
                     return [json.loads(s) for s in path.read_text().splitlines()] if path.exists() else []
@@ -94,10 +105,21 @@ PYSOEM_CYCLE_TIME=0.01
                     self.assertGreater(len(sessions()), before)
                     self.assertIsNone(process.poll(), 'Restart replaced/exited the process')
                     client = connect()
+                    if request('system/server/status')['initialized']: assert_prepared()
                 try:
                     client = connect()
                     self.assertTrue(request('system/server/status')['initialized'])
+                    assert_prepared()
                     request('system/authority/request')
+                    request('system/axis/enable', axis=0)
+                    self.assertEqual(request('system/axis/status', axis=0)['statusword'] & 0x006F, 0x0027)
+                    (root/'disconnect-bus').touch()
+                    end = time.monotonic() + 5
+                    while request('system/server/status')['runtime_state'] != 'bus_disconnected':
+                        self.assertLess(time.monotonic(), end)
+                        time.sleep(.01)
+                    request('system/bus/reconnect')
+                    assert_prepared()
                     request('system/axis/param_write', axis=0, index=0x6083, subindex=0, data_type='uint32', value=2233)
                     with concurrent.futures.ThreadPoolExecutor(1) as pool:
                         pending = pool.submit(client.request, {'cmd':'system/axis/param_save', 'axis':0})
@@ -123,7 +145,15 @@ PYSOEM_CYCLE_TIME=0.01
                     request('system/authority/request')
                     (root/'bus-fail').touch(); restart()
                     self.assertFalse(request('system/server/status')['initialized'])
-                    request('system/authority/request'); (root/'bus-fail').unlink(); restart()
+                    request('system/authority/request'); (root/'bus-fail').unlink()
+                    try:
+                        request('system/bus/reconnect')
+                    except ConnectionLostError:
+                        client.stop()
+                        client = connect()
+                    assert_prepared()
+                    request('system/authority/request')
+                    restart()
                     self.assertTrue(request('system/server/status')['initialized'])
                     # Reload a colliding port: exit nonzero rather than reuse old settings.
                     with socket.socket() as occupied:

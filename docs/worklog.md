@@ -4,6 +4,25 @@
 날짜는 기본적으로 Git commit 날짜를 기준으로 정리했고, 아직 commit되지 않은 작업은 현재 작업일 기준으로 별도 기록한다.
 미완료 기능과 기술 부채는 [Remaining Tasks](remaining_tasks.md)에서 별도로 관리한다.
 
+## 2026-12-01
+
+### TD-047 기동·복구 준비 전이 구현
+
+- 작업 기준 DT-Demo에서 정상 축은 Switched On까지만 자동 준비하도록 공통 절차를 구현했다.
+- 최초 기동 자동 Enable/Fault Reset을 제거하고 일반 reconnect·초기화 실패 후 reconnect·Restart 경로에 적용했다.
+- OP 이전 Controlword 초기화, 축별 Fault/준비 timeout 분리, recovery 잔여 시간 제한과 통신 실패 처리를 검증했다.
+- Mock CiA402 상태 머신이 Controlword 0만으로 Fault를 해제하던 문제도 수정했다. Soft ESC 코드는 변경하지 않았다.
+- 격리 Docker 환경에서 관련 회귀 143개 및 별도 TCP 통합 1개 통과. Node-RED 시험과 운영 서버 조작은 하지 않았다.
+- TD-047은 구현/자동 검증 완료이며 사용자의 Soft ESC 수동 검증 결과를 기다리는 `in_progress` 상태다.
+
+### TD-047 최초 기동·재연결의 축 준비 전이 등록
+
+- 최초 기동은 자동 Fault Reset/Enable까지 수행하고 일반 reconnect는 준비 전이를 생략하는 차이를 확인했다.
+- 정상 축은 Switched On까지만 자동 준비하고 Enable·Drive Fault Reset은 사용자 명령으로만 수행하기로 확정했다.
+- 초기화 실패 후 reconnect와 공유 Restart 경로, Fault 축 분리, OP 이전 출력 및 timeout 검증 범위를 TD-047/DEC-058에 기록했다.
+- 작업 기준은 DT-Demo `/home/festo/Documents/motion-server`다. 사용자 지시에 따라 구현 전에 문서 등록만 완료했다.
+- 착수했던 미검증 코드 변경은 원복했다. 실행 중 서버/Soft ESC 조작과 자동·수동 시험은 수행하지 않았다.
+
 ## 2026-11-27
 
 ### DT Demo 신규 환경 설정 검증 및 RF-006/RF-010 종료

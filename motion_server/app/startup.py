@@ -9,10 +9,10 @@ from motion_server.control.pdo_contract import (
     require_txpdo_fields,
 )
 from motion_server.device_manager.profile_access import axis_device_profile
+from motion_server.app.axis_preparation import clear_axis_controlwords, prepare_axes
 from motion_server.app.cycle import exchange
 from motion_server.control.axis_operations import (
     axis_count,
-    faulted_axes,
     pv_reject_message,
 )
 from motion_server.app.runtime import AxisRuntime
@@ -229,30 +229,6 @@ def parse_optional_sync_mode(raw_value):
     return sync_mode
 
 
-def wait_status_all(runtime, expected_status, max_cycles=None, timeout_s=2.0):
-    deadline = None
-    if timeout_s is not None:
-        deadline = time.monotonic() + float(timeout_s)
-
-    cycles = 0
-    while True:
-        exchange(runtime)
-        if all(
-            (slave.txpdo.statusword & 0x006F) == expected_status
-            for slave in runtime.slaves
-        ):
-            return True
-        cycles += 1
-
-        if max_cycles is not None and cycles >= max_cycles:
-            return False
-        if deadline is not None and time.monotonic() >= deadline:
-            return False
-
-        if max_cycles is None and deadline is None:
-            return False
-
-
 def read_axis_user_position_units(runtime):
     units = []
     for axis_index in range(axis_count(runtime)):
@@ -450,7 +426,10 @@ def synchronize_startup_profile_velocity_commands(runtime, startup_sdo):
         )
 
 
-def initialize_drive(runtime, motion_mode, csp_interpolation_modes, startup_sdo_reader=None, *, server_mode):
+def initialize_drive(
+    runtime, motion_mode, csp_interpolation_modes, startup_sdo_reader=None,
+    *, server_mode, recovery_deadline=None,
+):
     startup_sdo = None
     require_txpdo_fields(runtime)
     clear_axis_restart_commands(runtime)
@@ -485,33 +464,15 @@ def initialize_drive(runtime, motion_mode, csp_interpolation_modes, startup_sdo_
                 )
             )
     configure_motion_mode_without_exchange(runtime, motion_mode)
+    clear_axis_controlwords(runtime)
     runtime.enter_operational()
 
     exchange(runtime, cycles=10)
     runtime.sync_trajectory_to_actual_positions()
 
-    if faulted_axes(runtime):
-        runtime.set_controlword_all(0x0080)
-        wait_status_all(runtime, 0x0040, timeout_s=2.0)
-        runtime.set_controlword_all(0x0000)
-        exchange(runtime, cycles=10)
-
-    for controlword, expected_status in [
-        (0x0006, 0x0021),
-        (0x0007, 0x0023),
-        (0x000F, 0x0027),
-    ]:
-        runtime.set_controlword_all(controlword)
-        if not wait_status_all(runtime, expected_status, timeout_s=2.0):
-            statuswords = [
-                f"0x{slave.txpdo.statusword:04X}"
-                for slave in runtime.slaves
-            ]
-            print(
-                f"Failed to reach CiA402 status 0x{expected_status:04X}. "
-                f"Statuswords={statuswords}; continuing startup.",
-                flush=True,
-            )
+    if recovery_deadline is not None and time.monotonic() >= recovery_deadline:
+        raise TimeoutError("Initialization reconnect exceeded deadline before axis preparation")
+    prepare_axes(runtime, deadline=recovery_deadline)
     return startup_sdo
 
 

@@ -38,14 +38,29 @@ class FakeRuntime:
         self.connect_error = connect_error
         self.events = []
         self.configured_modes = []
+        self.cycle_time = 0
         self.wkc = 1
         self._expected_wkc = 1
         self.slaves = [
             SimpleNamespace(
-                rxpdo=SimpleNamespace(mode_of_operation=0),
+                rxpdo=SimpleNamespace(mode_of_operation=0, controlword=0),
+                txpdo=SimpleNamespace(statusword=0x0040),
                 device_profile=FakeProfile(),
             )
         ]
+
+    def prepare_processdata(self):
+        pass
+
+    def send_processdata(self):
+        pass
+
+    def receive_processdata(self):
+        for slave in self.slaves:
+            if slave.rxpdo.controlword == 6:
+                slave.txpdo.statusword = 0x21
+            elif slave.rxpdo.controlword == 7:
+                slave.txpdo.statusword = 0x23
 
     def close(self):
         self.events.append("close")
@@ -272,7 +287,8 @@ class BusRecoveryTest(unittest.TestCase):
         runtime, session, state = recovery_state()
         runtime.slaves.append(
             SimpleNamespace(
-                rxpdo=SimpleNamespace(mode_of_operation=0),
+                rxpdo=SimpleNamespace(mode_of_operation=0, controlword=0),
+                txpdo=SimpleNamespace(statusword=0x0040),
                 device_profile=FakeProfile(),
             )
         )

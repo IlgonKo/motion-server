@@ -1435,6 +1435,21 @@ Device Profile + ESI
 - 영향: TD-010과 RF-006, 사용자 매뉴얼 및 시험 절차에 반영한다. 이번 결정만으로 API나
   runtime 기능을 삭제하거나 Windows 설정을 자동 거부하는 코드는 추가하지 않는다.
 
+## DEC-058 최초 기동·복구의 준비 전이와 사용자 운전 허가 분리
+
+- 상태: `accepted`
+- 결정일: 2026-12-01
+- 결정: 최초 기동과 재연결에서 정상 축은 `0x0006 → 0x0007`로 Switched On까지
+  준비한다. Enable(`0x000F`)과 Drive Fault Reset은 명시적 사용자 명령으로만 수행한다.
+- Fault 축은 자동 Reset하지 않고 사용자 복구 대상으로 유지한다. Bus 복구와 축 Fault
+  복구를 구분하며, OP/WKC 정상 확인을 Servo On 확인으로 대신하지 않는다.
+- 초기화 실패 후 reconnect 및 공유 Server/Axis Restart 경로도 자동 Enable/Fault Reset을
+  수행하지 않는다. 이전 motion은 자동 재개하지 않는다.
+- 기존 reconnect의 Bus Diagnostic acknowledge 계약은 변경하지 않는다.
+- 이유: 최초 기동의 자동 Enable/Fault Reset과 일반 reconnect의 준비 누락을 해소하고,
+  Soft ESC와 실장치 모두 명령 기반 CiA402 전이를 유지한다.
+- 영향: TD-047에서 기동·복구 절차, 테스트와 사용자 안내를 수정한다. 새로운 API/설정은 추가하지 않는다.
+
 ## 새 결정 작성 양식
 
 ```text

@@ -4,6 +4,14 @@
 
 runtime fault의 상태, 사용자에게 보이는 진단 정보와 reset/reconnect/restart의 책임 경계를 일관되게 만든다.
 
+## 2026-12-01 기동·복구 준비 전이 (TD-047 / DEC-058)
+
+- 최초 기동과 reconnect의 준비 절차를 통일한다. 정상 축만 Switched On까지 준비하며,
+  Enable과 Drive Fault Reset은 사용자 명령으로만 수행한다.
+- 초기화 실패 후 reconnect와 공유 Server/Axis Restart 경로도 같은 계약을 따른다.
+- Fault 축/준비 timeout과 Bus 복구를 구분하고, 정상 OP/WKC를 Servo On으로 해석하지 않는다.
+- 구현 및 검증 결과는 [TD-047](../td/TD-047-axis-startup-recovery-preparation.md)에서 관리한다.
+
 ## 2026-10-28 개별 축 Drive Fault 대응 보완 (DEC-052)
 
 - 기존 공통 경로는 매 사이클 Fault 축 위치만 hold했고 PV 속도, Jog 지령, Enable 요청과

@@ -224,8 +224,7 @@ class RuntimeFactoryCleanupTest(unittest.TestCase):
                         patch("motion_server.app.startup.write_csp_interpolation_modes") as write,
                         patch("motion_server.app.startup.configure_motion_mode_without_exchange"),
                         patch("motion_server.app.startup.exchange"),
-                        patch("motion_server.app.startup.faulted_axes", return_value=[]),
-                        patch("motion_server.app.startup.wait_status_all", return_value=True),
+                        patch("motion_server.app.startup.prepare_axes"),
                     ):
                         initialize_drive(
                             runtime, motion_mode, (),
@@ -263,8 +262,7 @@ class RuntimeFactoryCleanupTest(unittest.TestCase):
             patch("motion_server.app.startup.write_csp_interpolation_modes"),
             patch("motion_server.app.startup.configure_motion_mode_without_exchange"),
             patch("motion_server.app.startup.exchange", side_effect=verify_first_exchange),
-            patch("motion_server.app.startup.faulted_axes", return_value=[]),
-            patch("motion_server.app.startup.wait_status_all", return_value=True),
+            patch("motion_server.app.startup.prepare_axes"),
         ):
             result = initialize_drive(
                 runtime,

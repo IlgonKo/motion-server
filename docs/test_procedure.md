@@ -522,3 +522,13 @@ Bus recovery 회귀에서는 다음을 추가 확인한다.
 - User Manual, Installation Manual, API 문서 갱신 필요 여부를 확인했다.
 - 새 Remaining Feature 또는 Tech Debt가 있으면 [Remaining Tasks](remaining_tasks.md)에 기록했다.
 - 실장치 테스트에서 alarm, following error, PDO mismatch, SDO timeout이 남아 있지 않다.
+
+## TD-047 기동·재연결 준비 전이
+
+- 기동·초기화 실패 후 reconnect·일반 reconnect·Server/Axis Restart에서 정상 축은
+  Statusword를 `0x006F`로 mask한 상태가 `0x0023`인지 확인한다. 자동 `0x0027` 진입은 없어야 한다.
+- Fault 축은 사용자 Fault Reset 전까지 유지하고 정상 축은 준비 가능해야 한다.
+- 명시적 Fault Reset으로 준비한 뒤 별도 Enable으로 `0x0027` 진입을 확인한다.
+- Bus OP/WKC 복구와 축 준비/Enable 확인 결과를 별도로 기록한다.
+- 자동 검증은 `tests.test_axis_preparation`, 기동/복구 관련 회귀 및
+  `tests.test_server_restart_tcp`를 사용한다. Soft ESC 실측은 별도이며 Node-RED는 시험하지 않는다.

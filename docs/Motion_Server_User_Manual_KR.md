@@ -32,6 +32,10 @@ Windows에서는 CSP를 포함한 동기 제어 기능을 공식 지원하지 �
 EtherCAT discovery 실패로 축 정보가 없어도 초기 연결 화면에서 제어권 요청/해제와
 Bus Reconnect를 사용할 수 있다. 실제 축 feedback을 받은 뒤 본 화면으로 전환한다.
 
+최초 기동과 재연결에서는 정상 축을 Switched On까지 자동 준비하며 Enable은 수행하지 않는다.
+Fault가 있으면 사용자가 Fault Reset을 요청하고 상태를 확인한 뒤 별도로 Enable을 요청한다.
+준비 상태는 운전 허가 상태가 아니다. Server/Axis Restart 후에도 자동 Enable이나 Drive Fault Reset은 없다.
+
 선택 축의 상태, 단위, position/velocity와 Fault 내용을 확인한다. Enable, Homing, 이동, Stop,
 Disable은 서버 API의 상태·권한·리밋 검증을 따른다. Homing 미완료 이동은 서버가 거부한다.
 Panel이나 외부 시퀀스에 서버와 다른 인터락을 중복 구현하지 않는다.

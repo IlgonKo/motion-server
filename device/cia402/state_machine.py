@@ -27,6 +27,10 @@ class CiA402StateMachine:
                 self.state = CiA402State.SWITCH_ON_DISABLED
             return
 
+        # Disable voltage must not acknowledge a latched drive fault.
+        if self.state == CiA402State.FAULT:
+            return
+
         if (controlword & 0x0087) == 0x0000:
             self.state = CiA402State.SWITCH_ON_DISABLED
             return
@@ -70,13 +74,6 @@ class CiA402StateMachine:
                 self.state = \
                     CiA402State.READY_TO_SWITCH_ON
             elif (controlword & 0x0087) == 0x0000:
-                self.state = \
-                    CiA402State.SWITCH_ON_DISABLED
-
-        elif self.state == CiA402State.FAULT:
-
-            if controlword & 0x0080:
-
                 self.state = \
                     CiA402State.SWITCH_ON_DISABLED
 

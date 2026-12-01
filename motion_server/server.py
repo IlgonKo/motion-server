@@ -509,6 +509,7 @@ def initialize_runtime_session(
     logging_config,
     devices,
     virtual_parameter_store=None,
+    recovery_deadline=None,
 ):
     runtime = None
     stage = InitializationStage.DEVICE_MODEL_BUILD
@@ -547,6 +548,7 @@ def initialize_runtime_session(
             csp_interpolation_modes,
             read_startup_axis_sdo,
             server_mode=server_mode,
+            recovery_deadline=recovery_deadline,
         )
     except Exception as exc:
         fail_runtime_initialization(session, runtime, stage, exc)
@@ -705,27 +707,14 @@ def run_main_once(
                     logging_config=logging_config,
                     devices=devices,
                     virtual_parameter_store=virtual_parameter_store,
+                    recovery_deadline=(
+                        reconnect_started_at + server_config.bus_reconnect_timeout
+                    ),
                 )
                 if recovered_runtime is None:
                     exception = CommunicationException("bus_reconnect")
                     record_bus_reconnect_failure(session, exception)
                     raise exception
-                if (
-                    time.monotonic() - reconnect_started_at
-                    > server_config.bus_reconnect_timeout
-                ):
-                    exception = TimeoutError(
-                        "Initialization reconnect exceeded "
-                        f"{server_config.bus_reconnect_timeout:.3f} seconds"
-                    )
-                    fail_runtime_initialization(
-                        session,
-                        recovered_runtime,
-                        InitializationStage.BUS_CONNECTION,
-                        exception,
-                    )
-                    record_bus_reconnect_failure(session, exception)
-                    raise CommunicationException("bus_reconnect") from exception
                 try:
                     recovered_state = build_initialized_server_state(
                         session,
