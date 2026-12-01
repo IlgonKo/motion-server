@@ -956,9 +956,9 @@ Tech Debt 상태 값은 `open`, `in_progress`, `complete`를 사용한다.
 
 ### TD-047 최초 기동·재연결의 축 준비 전이 및 명시적 Enable/Fault Reset
 
-- 상태: `in_progress`
+- 상태: `complete`
 - 우선순위: 높음
-- 진행: 구현 및 자동 검증 144개 통과. Soft ESC 수동 검증은 사용자가 별도 수행 예정.
+- 완료: 2026-12-01. 자동 검증 144개 통과 및 DT-Demo 배포 후 사용자의 Soft ESC 정상 동작 확인을 근거로 종료.
 - 요약: 최초 기동·재연결은 정상 축을 Switched On까지만 준비하며 Enable과 Drive Fault Reset은 사용자 명령으로만 수행한다.
 - 완료 조건:
   - 최초 기동·두 reconnect 경로와 공유 Restart 경로에서 자동 Enable/Fault Reset이 없다.

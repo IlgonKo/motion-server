@@ -11,6 +11,7 @@ runtime fault의 상태, 사용자에게 보이는 진단 정보와 reset/reconn
 - 초기화 실패 후 reconnect와 공유 Server/Axis Restart 경로도 같은 계약을 따른다.
 - Fault 축/준비 timeout과 Bus 복구를 구분하고, 정상 OP/WKC를 Servo On으로 해석하지 않는다.
 - 구현 및 검증 결과는 [TD-047](../td/TD-047-axis-startup-recovery-preparation.md)에서 관리한다.
+- TD-047은 자동 시험 144개 통과 및 배포 후 사용자 Soft ESC 정상 동작 확인에 따라 2026-12-01 완료했다.
 
 ## 2026-10-28 개별 축 Drive Fault 대응 보완 (DEC-052)
 
