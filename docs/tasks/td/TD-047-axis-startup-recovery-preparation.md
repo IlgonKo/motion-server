@@ -132,3 +132,19 @@ OP/WKC 정상 확인은 축의 준비 상태 또는 Servo On 확인과 구분한
 - Node-RED 시험, Soft ESC/실장비 조작, 운영 서버 재기동, 배포 패키지 재생성은 수행하지 않았다.
 
 남은 확인: 사용자의 Soft ESC 재생성·reconnect·Fault Reset·Enable 수동 시험 결과.
+
+## 2026-12-01 DT-Demo 운영 배포 확인
+
+- 코드 commit: `c1fe2d5` (GitHub main 푸쉬 완료). 원격의 기존 소개 PPT 업로드도 유지했다.
+- 소스 배포파일: `/home/festo/Documents/motion-server/dist/motion-server-c1fe2d5.tar.gz`.
+- Docker 이미지: `motion-server:td047-c1fe2d5` 및 `motion-server:dev`.
+- 이미지 ID: `sha256:37b308a813f3a18a6219f612f504f7cf07e867c149b44b9e409c1688906f3c25`.
+- 기존 Compose 설계대로 실행 의존성 이미지와 `/workspace`에 bind mount된 해당 소스 commit을 함께 사용한다.
+- 새 Ubuntu 기반 이미지에서도 관련 자동 시험 **144개 통과** 후 운영 컨테이너를 재생성했다.
+- 사용자 요청으로 2026-12-01 13:37 KST 운영 서버를 시작했다. 기존 `.env`, device 설정 및
+  `.runtime/compose.env`는 변경하지 않았고 파일 SHA-256도 재시작 전후 동일하다.
+- 운영 API 읽기 결과: `initialized=true`, `runtime_state=normal`, device 4개/axis 3개,
+  WKC `12/12`, 3축 모두 Statusword `0x0023`, PP mode display `1`.
+- 자동 준비 상태까지 도달했고 Enable되지 않았음을 확인했다. Enable/Fault Reset/이동/I/O 출력
+  명령은 보내지 않았다. 축별 Fault Reset·Enable 및 재연결 수동 시험은 사용자가 별도 확인한다.
+- 이 기동 확인만으로 남은 Soft ESC 수동 검증 전체를 완료 처리하지 않는다.
