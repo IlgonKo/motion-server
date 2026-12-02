@@ -4,6 +4,24 @@
 날짜는 기본적으로 Git commit 날짜를 기준으로 정리했고, 아직 commit되지 않은 작업은 현재 작업일 기준으로 별도 기록한다.
 미완료 기능과 기술 부채는 [Remaining Tasks](remaining_tasks.md)에서 별도로 관리한다.
 
+## 2026-12-02
+
+### TD-048 / TD-049 재평가 및 완료 처리
+
+- TD-048의 TxPDO 선택형 끝 패딩 변경과 신규 회귀 테스트를 재검토했다.
+  관련 7개 모듈 72개 및 별도 Mock/TCP Pick & Place 통합 1개, 총 73개 테스트 통과.
+- 실행 중 컨테이너가 두 수정 파일보다 늦은 12/01 20:56:10 KST에 시작한 것을 확인했다.
+  서버는 initialized=true, runtime_state=normal, Diagnostic normal이다.
+- TD-048: io0 raw 0a00/2 bytes와 io1 raw 0a/1 byte가 모두 DI 8개로 해석되며
+  channel 1/3만 true다. padded/unpadded station의 정상 기동·입력 읽기로 완료 처리했다.
+- TD-049: 기존 운영 로그에서 가상축 3/4/5의 0x001F 시작,
+  Referenced 확인, Homing complete와 PP 복원을 확인하여 완료 처리했다.
+  구현은 aab401c로 이미 main에 커밋·푸쉬됐다.
+- 상세 TD, Remaining Tasks 및 RF-001 연결 기록을 갱신했다.
+  이전 날짜의 대기 기록은 당시 상태로 보존하고 이번 확인으로 해소했음을 명시했다.
+- 운영 재시작·축/IO 명령·패키지 생성·Node-RED 시험은 수행하지 않았다.
+  전체 State Alignment나 모든 물리 축 인수를 수행한 것으로 기록하지 않는다.
+
 ## 2026-12-01
 
 ### TD-049 Homing 시작 Halt 해제 및 회귀 검증
@@ -23,6 +41,23 @@
 - CMMT-AS 제조사 매뉴얼 335쪽 표 475와 실축/가상축 공통 handler를 대조했다.
 - TD-047에서 도입된 문제가 아님을 구분하고 TD-049에 수정·회귀 범위를 등록했다.
 - 운영 장치 동작은 수행하지 않았다.
+
+### TD-048 CPX TxPDO 끝 패딩 검증 구현
+
+- 기존 코드에서 사용자 보고와 동일한 DI8 + 0x61010008 mapping mismatch를 회귀 시험으로 재현했다.
+- RxPDO 기존 방식과 동일하게 TxPDO 마지막 0x61010008 하나를 선택적으로 허용했다.
+- 패딩 유무 조합, 잘못된 mapping 거부, raw payload 보존, DI 8개 해석 및 RxPDO zero fill을 확인했다.
+- 격리 Docker 환경에서 CPX process image, Virtual CPX, PDO transport parity **39개 테스트 통과**.
+- RF-001 검증 계약과 TD-048/Remaining Tasks를 갱신했다. Soft ESC 수동 확인 대기로 in_progress를 유지한다.
+- 운영 서버 재시작·장치 조작·패키지 빌드·Node-RED 시험은 수행하지 않았다.
+
+
+### TD-048 CPX PDO 끝 패딩 검증 등록
+
+- 이전 RxPDO 0x71010008 허용 이력과 TxPDO 0x61010008 처리 누락을 확인하고 TD-048로 등록했다.
+- module mapping은 정확히 검증하며 알려진 방향별 tail 하나만 선택적으로 허용하기로 했다.
+- 매뉴얼로 확인한 mapping 형식과 Soft ESC의 패딩 의미를 구분하고, 일괄 짝수 정렬 규칙으로 확대하지 않았다.
+- 구현 전 등록이며 운영 서버 및 Soft ESC 변경은 하지 않았다.
 
 
 ### TD-047 Soft ESC 사용자 확인 및 완료 처리

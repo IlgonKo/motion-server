@@ -164,3 +164,21 @@ Virtual module input state
 - 독립적인 Variant 32 mapping fixture와 IODD 자동 산정, 잘못된 주소/순서/크기 거부,
   실제 길이 codec 및 virtual transport 시험을 포함하여 전체 unittest 341개가 통과했다.
   실장치 재연결 검증은 Windows 패키지 교체 후 별도로 수행해야 한다.
+
+### 2026-12-01 CPX module mapping 끝 패딩 검증 (TD-048)
+
+- 정확한 module mapping 뒤에 RxPDO 0x71010008 또는 TxPDO 0x61010008을 방향별로
+  한 번만 선택적으로 허용한다. 기존 RxPDO 허용 계약을 TxPDO에도 연결했다.
+- ESI module 내부 padding과 객체/순서/bit 길이는 계속 정확히 검증한다.
+  알 수 없는 추가 OD, 진단 PDO, 잘못된 tail 위치/길이/중복은 거부한다.
+- 패딩을 포함한 실제 mapping 크기로 buffer를 정하며 TxPDO tail은 입력 채널로 해석하지 않는다.
+  RxPDO tail은 codec의 기존 zero fill을 사용한다.
+- Virtual CPX fixed block과 codec 책임은 유지한다. fixed mapping 뒤 tail을 허용하거나
+  모든 process image를 짝수 바이트로 강제하는 규칙은 추가하지 않는다.
+- 근거, 자동 시험 및 Soft ESC 수동 확인 상태는
+  [TD-048](../td/TD-048-cpx-pdo-tail-padding-validation.md)에 기록한다.
+
+
+- 2026-12-02 TD-048 완료: 운영 io0(2-byte image)와 io1(1-byte image)의 정상
+  기동 및 DI 8개 해석을 읽기 전용 API로 확인했다. 관련 자동 회귀도 재통과했다.
+  상세 확인 범위와 운영 미조작 조건은 TD-048 완료 근거에 기록했다.

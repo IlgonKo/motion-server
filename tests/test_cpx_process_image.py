@@ -59,6 +59,15 @@ STRIDE10_MIXED_INPUT = [
     0x00000004,
     0x60400110, 0x60400210, 0x60400310, 0x60400410,
 ]
+# DT Demo: slot 1 DI8, slot 2 DO8, module index stride 0x10.
+STRIDE10_DIGITAL_OUTPUT = [
+    0x70200101, 0x70200201, 0x70200301, 0x70200401,
+    0x70200501, 0x70200601, 0x70200701, 0x70200801,
+]
+STRIDE10_DIGITAL_INPUT = [
+    0x60100101, 0x60100201, 0x60100301, 0x60100401,
+    0x60100501, 0x60100601, 0x60100701, 0x60100801,
+]
 FIXED_OUTPUT128 = [
     0x6F000180, 0x6F000280, 0x6F000380, 0x6F000480,
     0x6F000580, 0x6F000680, 0x6F000780, 0x6F000880,
@@ -170,6 +179,112 @@ class CpxProcessImageTest(unittest.TestCase):
             ),
             (12, 10),
         )
+
+    def test_accepts_digital_station_with_optional_rx_and_tx_tail(self):
+        config = profile_for(
+            modules=((1, "di:8"), (2, "do:8")),
+            module_pdo_index_stride=0x10,
+        ).pdo_configuration
+        for output_tail in ([], [0x71010008]):
+            for input_tail in ([], [0x61010008]):
+                with self.subTest(output_tail=output_tail, input_tail=input_tail):
+                    self.assertEqual(
+                        config.validate_actual_process_image(
+                            3,
+                            STRIDE10_DIGITAL_OUTPUT + output_tail,
+                            STRIDE10_DIGITAL_INPUT + input_tail,
+                        ),
+                        (1 + len(output_tail), 1 + len(input_tail)),
+                    )
+
+    def test_rejects_invalid_station_tail_and_modular_entries(self):
+        config = profile_for(
+            modules=((1, "di:8"), (2, "do:8")),
+            module_pdo_index_stride=0x10,
+        ).pdo_configuration
+        for direction, module_entries, tail in (
+            ("RxPDO/output", STRIDE10_DIGITAL_OUTPUT, 0x71010008),
+            ("TxPDO/input", STRIDE10_DIGITAL_INPUT, 0x61010008),
+        ):
+            wrong_object = list(module_entries)
+            wrong_object[0] += 0x10000
+            wrong_bits = list(module_entries)
+            wrong_bits[0] += 1
+            cases = {
+                "wrong_tail_index": module_entries + [tail + 0x10000],
+                "wrong_tail_subindex": module_entries + [tail + 0x100],
+                "wrong_tail_length": module_entries + [tail + 8],
+                "generic_padding": module_entries + [0x00000008],
+                "middle_tail": module_entries[:4] + [tail] + module_entries[4:],
+                "duplicate_tail": module_entries + [tail, tail],
+                "extra_diagnostic": module_entries + [tail, 0x61020120],
+                "wrong_module_object": wrong_object + [tail],
+                "wrong_module_bits": wrong_bits + [tail],
+                "missing_module_entry": module_entries[:-1] + [tail],
+                "reordered_module": list(reversed(module_entries)) + [tail],
+            }
+            for label, entries in cases.items():
+                output = entries if direction == "RxPDO/output" else STRIDE10_DIGITAL_OUTPUT
+                incoming = entries if direction == "TxPDO/input" else STRIDE10_DIGITAL_INPUT
+                with self.subTest(direction=direction, case=label), self.assertRaisesRegex(
+                    PdoCatalogMismatchException, direction + " mapping mismatch",
+                ):
+                    config.validate_actual_process_image(3, output, incoming)
+
+    def test_rejects_station_tail_appended_to_fixed_mapping(self):
+        config = profile_for().pdo_configuration
+        for output, incoming, direction in (
+            (FIXED_OUTPUT128 + [0x71010008], FIXED_INPUT256, "RxPDO/output"),
+            (FIXED_OUTPUT128, FIXED_INPUT256 + [0x61010008], "TxPDO/input"),
+        ):
+            with self.subTest(direction=direction), self.assertRaisesRegex(
+                PdoCatalogMismatchException, direction + " mapping mismatch",
+            ):
+                config.validate_actual_process_image(3, output, incoming)
+
+    def test_prepare_digital_station_preserves_tail_without_adding_channels(self):
+        for output_tail in ([], [0x71010008]):
+            for input_tail in ([], [0x61010008]):
+                with self.subTest(output_tail=output_tail, input_tail=input_tail):
+                    profile = profile_for(
+                        modules=((1, "di:8"), (2, "do:8")),
+                        module_pdo_index_stride=0x10,
+                    )
+                    rxpdo, txpdo = profile.create_rxpdo(), profile.create_txpdo()
+                    master = SimpleNamespace(
+                        slaves=[SimpleNamespace(rxpdo=rxpdo, txpdo=txpdo)],
+                        read_slave_identity=Mock(return_value={
+                            "vendor_id": profile.esi_catalog.vendor_id,
+                            "product_code": profile.esi_catalog.product_code,
+                            "revision": profile.esi_catalog.revision,
+                        }),
+                        read_assigned_pdo_mapping_entries=Mock(side_effect=[
+                            STRIDE10_DIGITAL_OUTPUT + output_tail,
+                            STRIDE10_DIGITAL_INPUT + input_tail,
+                        ]),
+                    )
+                    with patch(
+                        "device.cpx_ap_i_ec.profile.configure_io_link_variants",
+                    ), patch("device.cpx_ap_i_ec.profile.configure_ap_module_idents"):
+                        profile.prepare_process_image(master, 0)
+                    self.assertEqual(rxpdo.mapping_size(), 1 + len(output_tail))
+                    self.assertEqual(txpdo.mapping_size(), 1 + len(input_tail))
+                    rxpdo.set_module_digital_output(2, 0, True)
+                    rxpdo.set_module_digital_output(2, 7, True)
+                    self.assertEqual(
+                        profile.pdo_codec.encode_rxpdo(rxpdo),
+                        b"\x81" + bytes(len(output_tail)),
+                    )
+                    for tail_value in (0x00, 0xFF):
+                        incoming = b"\x5A" + bytes([tail_value] * len(input_tail))
+                        profile.pdo_codec.decode_txpdo(incoming, txpdo)
+                        self.assertEqual(txpdo.payload, incoming)
+                        self.assertEqual(
+                            txpdo.module_inputs[1]["digital"],
+                            [False, True, False, True, True, False, True, False],
+                        )
+                    self.assertEqual(len(rxpdo.module_outputs[2]["digital"]), 8)
+                    self.assertEqual(len(txpdo.module_inputs[1]["digital"]), 8)
 
     def test_accepts_independent_fixed_mapping(self):
         self.assertEqual(

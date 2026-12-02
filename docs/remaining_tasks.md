@@ -967,10 +967,23 @@ Tech Debt 상태 값은 `open`, `in_progress`, `complete`를 사용한다.
   - 관련 테스트와 문서를 갱신하고 수동 검증 범위와 미실시 항목을 기록한다.
 - 상세: [TD-047 기술 명세](tasks/td/TD-047-axis-startup-recovery-preparation.md)
 
+### TD-048 CPX PDO 끝 패딩 검증의 Rx/Tx 비대칭 해소
+
+- 진행: 회귀 검증 및 운영 기동/입력 확인 완료. 패딩 포함/미포함 station에서 DI 8개 해석 확인.
+- 상태: `complete`
+- 우선순위: 높음
+- 요약: CPX module mapping 끝의 선택적 8비트 패딩을 Rx/Tx 모두 검증하고 실제 전송 크기와 모듈 입력을 구분한다.
+- 완료 조건:
+  - 기존 RxPDO 0x71010008 및 TxPDO 0x61010008을 마지막에 한 번만 선택적으로 허용한다.
+  - 패딩 포함 실제 버퍼 크기와 DI 8개 해석, 패딩 없는 구성 및 기존 fixed mapping을 검증한다.
+  - 잘못된 주소·순서·길이·중복·진단 추가를 거부하고 관련 CPX 회귀가 통과한다.
+  - DT Demo Soft ESC에서 mapping mismatch 해소와 입력 동작 확인을 기록한다.
+- 상세: [TD-048 기술 명세](tasks/td/TD-048-cpx-pdo-tail-padding-validation.md)
+
 ### TD-049 Stop 이후 Homing 시작 시 Halt 해제 누락
 
-- 진행: 수정 및 자동 검증 40개 통과. 운영 적용·사용자 수동 확인 대기.
-- 상태: `in_progress`
+- 진행: 회귀 검증·운영 적용 확인 완료. 가상축 3/4/5의 Homing complete 및 PP 복원 로그 확인.
+- 상태: `complete`
 - 우선순위: 높음
 - 요약: Stop의 Halt를 해제하지 않고 Homing Start를 보내는 공통 축 제어 결함을 수정한다.
 - 완료 조건:

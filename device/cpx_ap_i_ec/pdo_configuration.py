@@ -33,6 +33,7 @@ REQUIRED_STATION_OD = (
 RXPDO_INDEXES = tuple(range(0x1710, 0x1717))
 TXPDO_INDEXES = tuple(range(0x1B10, 0x1B17))
 OPTIONAL_STATION_RXPDO_TAIL_ENTRIES = (0x71010008,)
+OPTIONAL_STATION_TXPDO_TAIL_ENTRIES = (0x61010008,)
 
 
 @dataclass(frozen=True)
@@ -130,6 +131,7 @@ class CPXPdoConfiguration:
             fixed_entries=self.txpdo_mapping_entries(),
             device_entries=input_entries,
             io_id=self.config.io_id,
+            optional_tail_entries=OPTIONAL_STATION_TXPDO_TAIL_ENTRIES,
         )
         return output_bytes, input_bytes
 

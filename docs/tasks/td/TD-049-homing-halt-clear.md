@@ -3,8 +3,9 @@
 ## 현재 상태
 
 - 등록일: 2026-12-01
-- 상태: `in_progress`
-- 진행: 코드 수정 및 자동 검증 40개 통과. 운영 컨테이너 적용·사용자 수동 확인 대기.
+- 상태: `complete`
+- 완료일: 2026-12-02
+- 진행: 수정·회귀 검증 및 운영 적용 확인 완료. 기존 운영 로그에서 가상축 3/4/5의 Homing 완료와 PP 복원을 확인했다.
 - 우선순위: 높음
 - 작업 저장소: DT-Demo `/home/festo/Documents/motion-server`
 - 관련: DEC-048, DEC-052, DEC-058, TD-047. TD-046의 운전 중 명령 접수 정책과 별개다.
@@ -88,16 +89,50 @@
   - python3 -B -m unittest tests.test_homing_command_contract tests.test_stop_command_contract tests.test_drive_fault_response tests.test_axis_preparation tests.test_pdo_transport_parity
   - python3 -B -m unittest tests.test_ai_pick_place_tcp.PickPlaceTcpTests.test_normal_actual_tcp_and_mock_motion
 - 변경 파일: homing.py, 신규 회귀 테스트, 본 TD, Remaining Tasks, Work Log 및 Basic API 설명.
-- 운영 프로세스는 기존 모듈을 사용 중이다. 소스 mount 기반 운영 컨테이너의 재시작이 필요하며,
+- 구현 당시 운영 프로세스는 기존 모듈을 사용 중이었다. 소스 mount 기반 운영 컨테이너 재시작이 필요하며,
   동일 프로세스의 system/server/restart만으로 Python 코드가 다시 import되지는 않는다.
-- 커밋·푸쉬·패키지 생성·운영 재시작 및 실제/Soft ESC 축 조작은 수행하지 않았다.
+- 구현 검증 단계에서는 커밋·푸쉬·패키지 생성·운영 재시작 및 실제/Soft ESC 축 조작을 수행하지 않았다.
+  이후 커밋·운영 적용 확인은 아래 2026-12-02 기록에 정리한다.
   Soft ESC 저장소는 이력·매뉴얼 대조만 수행했고 수정하지 않았다.
 
-## 수동 확인 시 확인할 항목
+## 구현 당시 수동 확인 계획
 
 - 적용 후 정지한 Enable 축에 Stop→Home을 요청하면, 로그 Controlword는
   기본 비트 구성에서 0x001F이며 0x011F가 아니어야 한다.
 - 가상축의 Referenced=True와 Homing complete, 이전 모드 복원을 확인한 뒤
   State Alignment의 PP 이동이 완료되는지 확인한다.
 - 실제 CMMT는 설정된 Homing method에 따라 이동하거나 좌표가 변경될 수 있다.
-  사용자 운전 준비 후 별도 수동 시험하며, 현장 결과는 아직 미확인이다.
+  사용자 운전 준비 후 별도 수동 시험한다. 아래 재평가는 기존 운영 기록 확인이며
+  이번 작업에서 물리 축 Homing을 새로 실행한 시험과 구분한다.
+
+
+## 2026-12-02 재평가 및 완료 근거
+
+- 구현 커밋 aab401cdd9e62482399f80f781ad9f9733c646c7
+  (fix: clear Halt before starting axis homing)은 main에 커밋·푸쉬됐다.
+- 운영 컨테이너 시작은 2026-12-01 20:56:10 KST로, homing.py 수정
+  20:49:28 KST보다 이후다. 기존 프로세스 미적용 상태는 해소됐다.
+- 기존 운영 로그에서 다음 가상축 Homing 기록을 확인했다.
+  모든 시작은 initial_referenced=false, Controlword=0x001F이며,
+  완료는 Axis referenced / state=complete / Controlword=0x000F / mode=pp다.
+
+| 축 | 시작(KST, 2026-12-01) | 완료(KST) | 결과 |
+|---|---|---|---|
+| 3 | 20:56:29.759 | 20:56:29.916 | Referenced 확인 및 PP 복원 |
+| 4 | 20:56:35.219 | 20:56:35.376 | Referenced 확인 및 PP 복원 |
+| 5 | 20:56:38.829 | 20:56:38.987 | Referenced 확인 및 PP 복원 |
+
+- 2026-12-02 상태 조회에서도 가상축 3/4/5는 statusword=0x8023,
+  mode=pp로 Referenced bit가 유지된다.
+- 기존 물리 축 운전 기록에서는 축 1/2의 Homing complete도 확인했다.
+  축 2의 앞선 시도는 authority_release로 stopped였고, 축 0은 시작 기록만 있어
+  모든 물리 축의 Homing 성공이나 전체 State Alignment 완료를 주장하지 않는다.
+- 이번 재실행: TD-048과 공통인 PDO parity를 중복 제외한 관련 회귀 72개,
+  별도 Mock 서버/실제 TCP의 Pick & Place 통합 1개 모두 통과.
+- Stop→Home의 Halt 해제와 Start 에지 순서, 잔여 Start 정리, 비대상 축·기타 비트 보존,
+  Disabled/Fault 거부, 완료·Stop·Fault 회귀 및 AS/ST 공통 출력 검증을 다시 확인했다.
+  현장 로그의 개별 PDO 주기 순서는 추정하지 않고 격리 회귀 시험으로 검증한다.
+- 위 구현·자동 검증·운영 적용 및 가상축 완료 기록이 명시한 완료 조건을 충족하여
+  complete로 종료한다. 운영 적용/가상축 확인 대기는 해소됐다.
+- 이번 작업에서 운영 재시작이나 축 명령을 보내지 않았다. 기존 운전 기록을 읽었으며,
+  CMMT-ST 실장비, 전체 State Alignment 및 모든 물리 축의 동작을 새로 인수한 것은 아니다.
