@@ -449,6 +449,13 @@ Examples:
 {"cmd": "system/axis/mode", "axis": 0, "mode": "pp"}
 ```
 
+Homing은 대상 축이 이미 Operation Enabled인 상태에서 요청한다. 서버는 대상 축의
+잔여 Start bit를 정리하고 Homing 모드에서 Stop의 Halt bit를 해제한 뒤 새 Start
+상승 에지를 보낸다. 자동 Enable/Fault Reset은 수행하지 않는다. API Success는
+요청 접수이며 실제 완료는 Homing 상태와 Referenced feedback으로 확인한다.
+([TD-049](tasks/td/TD-049-homing-halt-clear.md))
+
+
 절대 위치 이동:
 
 ```json

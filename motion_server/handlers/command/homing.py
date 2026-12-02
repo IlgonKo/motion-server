@@ -117,12 +117,17 @@ def start_homing(message, runtime, state, client):
         axis_index: state["motion_modes"][axis_index]
         for axis_index in axis_indices
     }
+    # A previous PP/Homing start must not enter the new mode as a start edge.
+    set_homing_start_bit(runtime, axis_indices, False)
     for axis_index in axis_indices:
         configure_mode_code(runtime, "homing", axis_index)
         state["motion_modes"][axis_index] = "homing"
     update_motion_mode_summary(state)
 
-    set_homing_start_bit(runtime, axis_indices, False)
+    # Release Stop's Halt only in Homing mode, while Start is still low.
+    for axis_index in axis_indices:
+        slave = runtime.slaves[axis_index]
+        slave.rxpdo.controlword = int(slave.rxpdo.controlword) & ~(1 << 8)
     exchange(runtime, cycles=2)
 
     initial_referenced = {

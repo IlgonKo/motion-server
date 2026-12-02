@@ -966,3 +966,15 @@ Tech Debt 상태 값은 `open`, `in_progress`, `complete`를 사용한다.
   - 이전 Controlword 재전송, 준비 timeout·중간 Fault 및 명시적 사용자 복구/Enable을 검증한다.
   - 관련 테스트와 문서를 갱신하고 수동 검증 범위와 미실시 항목을 기록한다.
 - 상세: [TD-047 기술 명세](tasks/td/TD-047-axis-startup-recovery-preparation.md)
+
+### TD-049 Stop 이후 Homing 시작 시 Halt 해제 누락
+
+- 진행: 수정 및 자동 검증 40개 통과. 운영 적용·사용자 수동 확인 대기.
+- 상태: `in_progress`
+- 우선순위: 높음
+- 요약: Stop의 Halt를 해제하지 않고 Homing Start를 보내는 공통 축 제어 결함을 수정한다.
+- 완료 조건:
+  - Homing 진입 시 Start를 정리하고 Halt=0/Start=0 주기 후 새 Start 상승 에지를 전송한다.
+  - 비대상 축·다른 비트·Disabled 상태 및 기존 완료/Stop/Fault 동작을 보존한다.
+  - CMMT-AS/ST 공통 경로와 Stop→Home 회귀 검증 및 도입 이력 기록을 완료한다.
+- 상세: [TD-049 기술 명세](tasks/td/TD-049-homing-halt-clear.md)

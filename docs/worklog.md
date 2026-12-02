@@ -6,6 +6,25 @@
 
 ## 2026-12-01
 
+### TD-049 Homing 시작 Halt 해제 및 회귀 검증
+
+- Stop 뒤 Home이 0x011F로 나가는 결함을 수정했다. 모드 변경 전 Start를 내리고,
+  Homing 모드에서 Halt=0/Start=0 주기를 보낸 뒤 새 Start 상승 에지를 만든다.
+- CMMT-AS 매뉴얼 2026-02o 335쪽 표 475와 AS/ST 공통 경로를 확인했다.
+  7/21 서버 Stop의 Halt 도입 및 11/26 Soft ESC의 Halt 준수 변경을 구분해 TD에 기록했다.
+- 수정 전 8개 실패 항목 재현 후 관련 회귀 39개 및 Mock 실제 TCP 통합 1개 통과.
+- 새 테스트는 대상 축/기타 비트 보존, Disabled/Fault 거부, 완료/Stop 후 재실행도 검증한다.
+- 코드 수정은 DT-Demo 저장소에 있으며 운영 컨테이너 적용·사용자 수동 확인 대기로 in_progress다.
+- 실제 축/Soft ESC 조작, 운영 재시작, Node-RED 시험, 커밋·푸쉬는 수행하지 않았다.
+
+### TD-049 Homing Halt 잔류 이력 조사 및 등록
+
+- 7/21 Stop의 Halt 도입과 기존 Homing의 해제 누락, 11/26 Soft ESC의 Halt 반영 이력을 확인했다.
+- CMMT-AS 제조사 매뉴얼 335쪽 표 475와 실축/가상축 공통 handler를 대조했다.
+- TD-047에서 도입된 문제가 아님을 구분하고 TD-049에 수정·회귀 범위를 등록했다.
+- 운영 장치 동작은 수행하지 않았다.
+
+
 ### TD-047 Soft ESC 사용자 확인 및 완료 처리
 
 - 사용자의 Soft ESC 정상 동작 확인과 완료 요청을 반영하여 TD-047을 complete로 변경했다.
