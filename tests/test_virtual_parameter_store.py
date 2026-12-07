@@ -3,6 +3,7 @@ import json
 import sqlite3
 import tempfile
 import threading
+import time
 import unittest
 from contextlib import redirect_stdout, closing
 from pathlib import Path
@@ -51,8 +52,37 @@ class VirtualParameterStoreTest(unittest.TestCase):
             future.result(timeout=3)
             servo.model_update()
         self.assertEqual(servo.od.read_role('parameter_save_return_code'), 0)
+        self.assertEqual(servo.od.read_role('parameter_save_status'), 2)
         servo.od.write_role('parameter_save_command', 0)
         servo.model_update()
+        self.assertEqual(servo.od.read_role('parameter_save_status'), 0)
+
+    def test_virtual_method_ignores_reset_and_duplicate_start_while_saving(self):
+        from concurrent.futures import Future
+        future = Future()
+        worker = SimpleNamespace(
+            load=lambda *args: None,
+            save=lambda *args: future,
+        )
+        servo = self.servo(worker)
+        servo.od.write_role("parameter_save_command", 1)
+        servo.model_update()
+        self.assertEqual(servo.od.read_role("parameter_save_status"), 1)
+        servo.od.write_role("parameter_save_command", 0)
+        servo.model_update()
+        self.assertEqual(servo.od.read_role("parameter_save_status"), 1)
+        servo.od.write_role("parameter_save_command", 1)
+        servo.model_update()
+        self.assertIs(servo._save_future, future)
+        future.set_result(None)
+        servo.model_update()
+        self.assertEqual(servo.od.read_role("parameter_save_status"), 2)
+        for _ in range(3):
+            servo.model_update()
+        self.assertEqual(servo.od.read_role("parameter_save_status"), 2)
+        servo.od.write_role("parameter_save_command", 0)
+        servo.model_update()
+        self.assertEqual(servo.od.read_role("parameter_save_status"), 0)
 
     def test_restore_twenty_values_but_not_pdo_or_runtime_state(self):
         worker = self.worker()
@@ -106,7 +136,7 @@ class VirtualParameterStoreTest(unittest.TestCase):
             release.set()
             servo._save_future.result(timeout=3)
             servo.model_update()
-        self.assertEqual(servo.od.read_role('parameter_save_status'), 0)
+        self.assertEqual(servo.od.read_role('parameter_save_status'), 2)
         self.assertEqual(servo.od.read(0x6083), 3333)
         self.assertEqual(self.servo(worker).od.read(0x6083), 2222)
 
@@ -123,6 +153,10 @@ class VirtualParameterStoreTest(unittest.TestCase):
                 servo._save_future.result(timeout=3)
             servo.model_update()
         self.assertEqual(servo.od.read_role('parameter_save_return_code'), 1)
+        self.assertEqual(servo.od.read_role('parameter_save_status'), 3)
+        servo.od.write_role('parameter_save_command', 0)
+        servo.model_update()
+        self.assertEqual(servo.od.read_role('parameter_save_status'), 0)
         self.assertEqual(servo.od.read(0x6083), 3333)
         self.assertEqual(worker.load('axis_x'), before)
 
@@ -226,10 +260,14 @@ class VirtualParameterStoreTest(unittest.TestCase):
             return original(store, *args)
         client = {'output_buffer': bytearray()}
         with patch.object(ParameterStore, 'save', delayed):
-            pending = servo.device_profile.save_parameters(master, 0, asynchronous=True)
-            self.assertTrue(entered.wait(2))
+            pending = servo.device_profile.save_parameters(master, 0)
+            deadline = time.monotonic() + 2
+            while not entered.is_set() and time.monotonic() < deadline:
+                pending.poll()
+                time.sleep(.005)
+            self.assertTrue(entered.is_set())
             with self.assertRaises(OperationConflictException):
-                servo.device_profile.save_parameters(master, 0, asynchronous=True)
+                servo.device_profile.save_parameters(master, 0)
             message = {'cmd': 'system/axis/param_save', 'axis': 0, 'request_id': 'save-123'}
             client['pending_responses'] = [(message, DeferredResponse(pending.poll, pending.cancel), master)]
             for _ in range(100):
@@ -242,11 +280,52 @@ class VirtualParameterStoreTest(unittest.TestCase):
             release.set()
             servo._save_future.result(timeout=3)
             servo.model_update()
-            process_pending_responses(client, master)
+            deadline = time.monotonic() + 2
+            while client['pending_responses'] and time.monotonic() < deadline:
+                process_pending_responses(client, master)
+                time.sleep(.005)
         response = json.loads(client['output_buffer'])
         self.assertEqual(response['request_id'], 'save-123')
         self.assertEqual(response['result'], 'success')
         self.assertFalse(client['pending_responses'])
+
+    def test_reconnect_with_same_runtime_invalidates_old_pending_save(self):
+        from concurrent.futures import Future
+        from unittest.mock import Mock
+        from device.cmmt.parameter_save import CmmtParameterSave
+        for started in (False, True):
+            with self.subTest(started=started):
+                future = Future()
+                worker = SimpleNamespace(load=lambda *args: None, save=Mock(return_value=future))
+                servo = self.servo(worker)
+                master = MockMaster([MockSlave(servo, servo.device_profile.pdo_configuration)],
+                                    device_profiles=[servo.device_profile])
+                master.connect(target_state='preop')
+                master.enter_operational()
+                try:
+                    pending = servo.device_profile.save_parameters(master, 0)
+                    if started:
+                        with patch.object(CmmtParameterSave, "POLL_INTERVAL", 0):
+                            for _ in range(4):
+                                self.assertIsNone(pending.poll())
+                        self.assertEqual(servo.od.read_role("parameter_save_status"), 1)
+                    client = {"output_buffer": bytearray(), "pending_responses": [
+                        ({"cmd": "system/axis/param_save", "request_id": "before-reconnect"},
+                         DeferredResponse(pending.poll, pending.cancel), master)]}
+                    master.close()
+                    master.connect(target_state="preop")
+                    master.enter_operational()
+                    process_pending_responses(client, master)
+                    response = json.loads(client["output_buffer"])
+                    self.assertEqual(response["failure"]["code"], "COMMUNICATION_FAILED")
+                    self.assertEqual(response["request_id"], "before-reconnect")
+                    self.assertFalse(client["pending_responses"])
+                    self.assertFalse(servo.device_profile._parameter_saves)
+                    self.assertEqual(worker.save.call_count, int(started))
+                    self.assertEqual(servo.od.read_role("parameter_save_command"), int(started))
+                    self.assertFalse(future.done())
+                finally:
+                    master.close()
 
     def test_lost_runtime_returns_failure_not_success(self):
         from unittest.mock import Mock

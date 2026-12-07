@@ -955,7 +955,7 @@
           "$ref": "https://motion-server.local/schema/axis.json#/$defs/system_axis_param_save_response"
         }
       },
-      "description": "Request for system/axis/param_save. API success acknowledges handler execution, not physical motion completion."
+      "description": "Save CMMT parameter set 1. Success is deferred until the device method ends successfully and is reset to ready; PDO, feedback and other requests continue during the wait."
     },
     "system_axes_enable": {
       "type": "object",
@@ -2106,7 +2106,31 @@
                     "type": "integer"
                   },
                   "result": {
-                    "type": "object"
+                    "type": "object",
+                    "description": "Final ready state after confirmed successful save and method reset. These are not transient execution-state samples.",
+                    "properties": {
+                      "status": {
+                        "type": "integer",
+                        "const": 0,
+                        "description": "Method confirmed ready after completion/reset."
+                      },
+                      "return_code": {
+                        "type": "integer",
+                        "const": 0,
+                        "description": "Return code read from the completed save."
+                      },
+                      "return_value": {
+                        "type": "integer",
+                        "const": 1,
+                        "description": "Successfully saved parameter set 1."
+                      }
+                    },
+                    "required": [
+                      "status",
+                      "return_code",
+                      "return_value"
+                    ],
+                    "additionalProperties": false
                   }
                 },
                 "required": [

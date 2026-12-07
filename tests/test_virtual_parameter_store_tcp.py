@@ -1,6 +1,7 @@
 """Real TCP / isolated mock server persistence contract; no physical EtherCAT."""
 import concurrent.futures
 import os
+import queue
 from pathlib import Path
 import socket
 import subprocess
@@ -78,7 +79,19 @@ MotionServerApplication.from_source(ConfigurationSource(project_root=Path(sys.ar
                                 status = observer.request({'cmd': 'system/server/status'})
                                 self.assertEqual(status['result'], 'success')
                                 self.assertFalse(saved.done(), 'status was blocked behind disk commit')
-                                saved.result(timeout=3)
+                                # Require fresh feedback while the device method is still executing.
+                                while True:
+                                    try:
+                                        observer.get_feedback(timeout=0)
+                                    except queue.Empty:
+                                        break
+                                feedback = observer.get_feedback(timeout=.3)
+                                self.assertEqual(feedback["type"], "system/feedback")
+                                self.assertFalse(saved.done(), "feedback was blocked behind save")
+                                result = saved.result(timeout=3)
+                                self.assertEqual(result["result"], {
+                                    "status": 0, "return_code": 0, "return_value": 1})
+                            request('system/axis/param_save', axis=0)
                             # More than two heartbeat timeout periods elapsed during the save.
                             self.assertTrue(request('system/server/status')['initialized'])
                         else:

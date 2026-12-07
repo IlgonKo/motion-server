@@ -28,10 +28,10 @@ APPROVED_BROAD_CATCHES = {
     "device/virtual_device/parameter_store/store.py::__init__",
     "device/virtual_device/parameter_store/worker.py::__init__",
     "device/virtual_device/parameter_store/worker.py::save",
-    # RF-017: translate asynchronous device-save failure and clear the handshake.
+    # RF-017: translate asynchronous device-save failure into device method state.
     "device/virtual_servo_drive/servo_model.py::_apply_od_commands",
-    "device/cmmt/profile.py::_save_parameters_async",
-    "device/cmmt/profile.py::poll",
+    # TD-050: release the pending reservation and retain the primary save result.
+    "device/cmmt/parameter_save.py::poll",
     # RF-017: best-effort pending-command cleanup on client/session loss.
     "motion_server/app/client_transport.py::close_client",
     "motion_server/app/client_transport.py::operation",

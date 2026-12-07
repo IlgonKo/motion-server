@@ -565,6 +565,26 @@ Parameter read/write/save:
 {"cmd": "system/axis/param_save", "axis": 0}
 ```
 
+CMMT 저장은 비동기 완료 응답이다. 장치 메서드가 성공적으로 끝나고 준비 상태로
+초기화된 뒤 다음 result를 반환한다. 기다리는 동안 다른 요청과 Feedback 처리는 계속된다.
+
+```json
+{"axis": 0, "result": {"status": 0, "return_code": 0, "return_value": 1}}
+```
+
+`status=0`은 최종 ready 상태이며, 저장 중/원본 완료 상태를 그대로 반환하는 값이 아니다.
+서버는 내부적으로 완료 Status=2, Return code=0, Return value=1을 확인한다.
+같은 축의 진행 중 중복 저장은 `OPERATION_CONFLICT`로 거부한다.
+저장 대기 제한은 10초, 저장 전/후 ready 복귀 대기는 각각 2초다.
+
+실패 상세의 선택형 `operation_context`는 단계(`stage`), 마지막 메서드 상태(`method_status`),
+확인한 원본 저장 결과(`store_result`)를 제공한다.
+예를 들어 `stage=reset_after`, `store_result={status:2, return_code:0, return_value:1}`이면
+저장은 성공했고 이후 초기화가 실패한 것이다. 저장 실패와 초기화 실패가 함께 발생하면
+최초 failure를 유지하고 `cleanup_failure`로 후처리 오류를 덧붙인다.
+timeout/연결 종료 시 이미 시작한 장치 저장을 취소하거나 자동 재시도하지 않는다.
+실제 저장 여부가 불명확한 실패를 무조건 재저장하는 것으로 처리하지 않는다.
+
 `system/axis/restart`는 대상 장치 재발견, process image 재구성 및 parameter refresh가 완료된
 뒤에 응답한다. 시작 전에 모든 Axis를 현재 위치에 hold하고 disable하며 진행 중에는 전체 Bus
 motion이 제한된다. 완료 후에도 이전 motion을 재개하거나 Axis를 자동 enable하지 않는다.

@@ -81,7 +81,7 @@ class VirtualCiA402Servo:
             self.od.write_internal(role.index, value, role.subindex)
 
     def _begin_parameter_save(self):
-        if self._save_future is not None:
+        if self._save_future is not None or self.od.read_role("parameter_save_status") != 0:
             return
         try:
             if self.parameter_store is None:
@@ -105,7 +105,7 @@ class VirtualCiA402Servo:
             self._saved_values = tuple((r, decode_od_value(r.data_type, raw))
                 for (_, _, raw), r in zip(self._pending_values, self.device_profile.persistent_parameter_roles))
         self._pending_values = ()
-        self.od.write_role("parameter_save_status", 0)
+        self.od.write_role("parameter_save_status", 2 if success else 3)
         self.od.write_role("parameter_save_return_code", 0 if success else 1)
         self.od.write_role("parameter_save_return_value", 1 if success else 0)
         self._save_future = None
@@ -133,6 +133,9 @@ class VirtualCiA402Servo:
             and parameter_save_command == 1
         ):
             self._begin_parameter_save()
+        elif parameter_save_command == 0 and self.od.read_role("parameter_save_status") in (2, 3):
+            # Clearing control never aborts an executing asynchronous commit.
+            self.od.write_role("parameter_save_status", 0)
         self._last_parameter_save_command = parameter_save_command
 
         requested_mode = int(self.od.read_role("mode_of_operation"))

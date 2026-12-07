@@ -338,3 +338,14 @@ Windows 패키지는 `python -m motion_server` 대신 `motion_server.exe`를 사
 - Mock 가상축 0x6083=2233 변경과 param_save 성공, 서비스 재기동 후 동일 값 복원을 확인했다.
 - 패키지 CLI 전체 명령 및 설치 폴더 변경 시 외부 저장소 재사용 인수까지 수행한 것은 아니다.
 - 결과는 [RF-011 검증 기록](../../validation/2026-11-24-rf011-review.md)의 추가 장애·권한 검증에 포함한다.
+
+
+## TD-050 후속 정합화 — 2026-12-07
+
+- 내부 가상 CMMT의 저장 메서드 상태를 제조사 계약에 맞췄다:
+  ready 0 → executing 1 → ended 2 / error 3 → Control=0 후 ready 0.
+- 기존 worker 비동기 commit·저장 목록·revision·Factory Reset 계약은 바꾸지 않는다.
+  API는 commit 성공과 메서드 ready 복귀를 확인한 뒤 Success를 응답한다.
+- 같은 비동기 절차를 실축에도 적용하는 수정과 실축 인수는
+  [TD-050](../td/TD-050-cmmt-parameter-save-lifecycle.md)에서 추적한다.
+  RF-017의 기존 완료 상태를 실축 수정본 검증 완료로 해석하지 않는다.

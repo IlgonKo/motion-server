@@ -992,6 +992,20 @@ Tech Debt 상태 값은 `open`, `in_progress`, `complete`를 사용한다.
   - CMMT-AS/ST 공통 경로와 Stop→Home 회귀 검증 및 도입 이력 기록을 완료한다.
 - 상세: [TD-049 기술 명세](tasks/td/TD-049-homing-halt-clear.md)
 
+### TD-050 CMMT 파라미터 저장 완료 대기 및 메서드 초기화 누락
+
+- 상태: `complete`
+- 우선순위: 높음
+- 진행: 공통 비동기 저장·Mock 상태 정합화 및 관련 회귀 134개 통과. 사용자 파라미터 저장 수동 시험 완료 확인(2026-12-07).
+- 관련 작업: DEC-039, RF-017
+- 요약: 저장 중 메서드 초기화와 이전 완료 상태의 재호출로 API가 실패하는 CMMT 저장 절차를 수정한다.
+- 완료 조건:
+  - 준비 확인·저장 시작·비동기 완료 대기·결과 확인·초기화 및 준비 복귀 순서를 검증한다.
+  - 느린/연속 저장, 오류·timeout·통신 실패·중복 요청에서 실패 단계와 저장 결과를 보존한다.
+  - 대기 중 PDO/Feedback/Heartbeat와 Mock 영구 저장 회귀가 유지된다.
+  - 실축 EC의 두 Abort 해소 및 실제 수행한 비교 시험 범위를 기록한다.
+- 상세: [TD-050 기술 명세](tasks/td/TD-050-cmmt-parameter-save-lifecycle.md)
+
 ### TD-051 Homing 모드 확인 누락 및 중복 요청의 복귀 모드 덮어쓰기
 
 - 상태: `complete`

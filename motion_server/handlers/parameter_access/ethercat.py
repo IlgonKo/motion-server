@@ -387,12 +387,8 @@ def is_cpx_isdu_access_object(index):
 def save_parameters(message, runtime, client):
     response_type = public_command_name(message)
     axis_index = selected_single_axis(message, runtime, response_type)
-    from ethercat.mock_master import MockMaster
     profile = axis_device_profile(runtime, axis_index)
-    if isinstance(runtime.ethercat_master, MockMaster):
-        result = profile.save_parameters(runtime, axis_index, asynchronous=True)
-    else:
-        result = profile.save_parameters(runtime, axis_index)
+    result = profile.save_parameters(runtime, axis_index)
     from device.parameter_save import PendingParameterSave
     from motion_server.api.deferred import DeferredResponse
     if isinstance(result, PendingParameterSave):
