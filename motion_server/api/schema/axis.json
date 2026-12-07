@@ -308,7 +308,7 @@
           "$ref": "https://motion-server.local/schema/axis.json#/$defs/system_axis_home_response"
         }
       },
-      "description": "Request for system/axis/home. API success acknowledges handler execution, not physical motion completion."
+      "description": "Request Homing on an already enabled axis. Confirm actual mode display 6 before transmitting the Start edge; mode confirmation timeout is 2 seconds. Success follows Start transmission, not Homing completion. A new Home while one is preparing or running fails with OPERATION_CONFLICT."
     },
     "system_axis_stop": {
       "type": "object",

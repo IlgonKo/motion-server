@@ -4,6 +4,9 @@ _MISSING = object()
 class MotionServerException(Exception):
     """Base class for expected Motion Server failures."""
 
+    # Optional lifecycle evidence; never replaces the original failure fields.
+    operation_context = None
+
 
 class ConfigurationException(MotionServerException):
     def __init__(self, setting, reason):

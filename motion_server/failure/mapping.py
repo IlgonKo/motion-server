@@ -210,4 +210,7 @@ def _public_details(exception, mapping):
         value = getattr(exception, attribute_name)
         if value is not None:
             details[public_name] = value
+    context = getattr(exception, "operation_context", None)
+    if context is not None:
+        details["operation_context"] = context
     return details or None

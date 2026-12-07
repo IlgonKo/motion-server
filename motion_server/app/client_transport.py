@@ -199,7 +199,7 @@ def process_pending_responses(client, runtime):
                     deferred.cancel()
                 except Exception:
                     pass
-                raise CommunicationException("parameter_save_session_lost")
+                raise CommunicationException("request_session_lost")
             result = deferred.poll()
             return DeferredResponse() if result is None else result
         response = request_response(message, operation)

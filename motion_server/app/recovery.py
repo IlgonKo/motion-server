@@ -22,6 +22,7 @@ from motion_server.diagnostic import (
 from motion_server.diagnostic.runtime import BUS_SOURCE
 from motion_server.device_manager.profile_access import axis_device_profile
 from motion_server.failure import CommunicationException
+from motion_server.control.axis_operations import update_motion_mode_summary
 
 
 class RecoveryRefreshException(Exception):
@@ -53,6 +54,20 @@ def mark_bus_disconnected(state, exception):
     session.set_runtime_state(ServerRuntimeState.BUS_DISCONNECTED)
 
 
+def _cancel_pending_homing(state):
+    # Both recovery paths reuse the runtime. A pending request must not start
+    # motion after the bus has been rebuilt.
+    homing = state.get("homing", {})
+    if homing.get("_start_pending"):
+        for axis, mode in homing.get("original_motion_modes", {}).items():
+            if state["motion_modes"][axis] == "homing":
+                state["motion_modes"][axis] = mode
+        update_motion_mode_summary(state)
+        homing.update(active=False, state="stopped",
+                      message="Homing start cancelled by bus recovery.")
+        homing.pop("_start_pending", None)
+
+
 def reconnect_runtime(runtime, state):
     session = session_from_state(state)
     if runtime is None or session.runtime is not runtime:
@@ -60,6 +75,7 @@ def reconnect_runtime(runtime, state):
     if state.get("recovery_in_progress"):
         raise CommunicationException("bus_reconnect_in_progress")
 
+    _cancel_pending_homing(state)
     state["recovery_in_progress"] = "bus_reconnect"
     timeout = float(state["bus_reconnect_timeout"])
     started_at = time.monotonic()
@@ -149,6 +165,7 @@ def restart_axis_runtime(runtime, state, axis_index):
     timeout = float(state["axis_restart_timeout"])
     deadline = time.monotonic() + timeout
     manager = session.diagnostic_manager
+    _cancel_pending_homing(state)
     state["recovery_in_progress"] = "axis_restart"
     session.set_runtime_state(ServerRuntimeState.FAULT)
     operational = False

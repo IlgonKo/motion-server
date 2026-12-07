@@ -215,6 +215,7 @@ def public_axis_trajectory_state(state, axis_index):
 
 def public_homing_state(state):
     homing = dict(state["homing"])
+    homing.pop("_start_pending", None)
     homing.pop("fault_cancelled_axes", None)
     homing.pop("original_motion_modes", None)
     homing.pop("initial_referenced", None)

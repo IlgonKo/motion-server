@@ -64,6 +64,7 @@ class HomingRuntime(StopRuntime):
 
 
 def home(runtime, state, axes=(0,)):
+    state.setdefault("command_authority_owner", 1)
     return start_homing(
         {"cmd": "system/axes/home", "axes": list(axes)},
         runtime, state, {"id": 1},

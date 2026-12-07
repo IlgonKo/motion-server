@@ -991,3 +991,15 @@ Tech Debt 상태 값은 `open`, `in_progress`, `complete`를 사용한다.
   - 비대상 축·다른 비트·Disabled 상태 및 기존 완료/Stop/Fault 동작을 보존한다.
   - CMMT-AS/ST 공통 경로와 Stop→Home 회귀 검증 및 도입 이력 기록을 완료한다.
 - 상세: [TD-049 기술 명세](tasks/td/TD-049-homing-halt-clear.md)
+
+### TD-051 Homing 모드 확인 누락 및 중복 요청의 복귀 모드 덮어쓰기
+
+- 상태: `complete`
+- 우선순위: 높음
+- 진행: 구현·서버 회귀 149개 통과. 사용자 서버 재시작 후 수동 테스트 완료 확인으로 종료(2026-12-07).
+- 요약: 실제 Homing 모드 확인 후 Start를 보내고 중복 요청으로 최초 복귀 모드가 바뀌지 않도록 한다.
+- 완료 조건:
+  - 모드 확인 후 단일 요청으로 시작하고 전환 timeout/실패 시 Start를 보내지 않는다.
+  - 준비/실행 중 중복 요청, Stop/Fault/연결 종료가 기존 작업·다른 축에 잘못된 지령을 남기지 않는다.
+  - 관련 자동 회귀와 수정본 실축의 시작·완료·원래 모드 복귀 확인을 기록한다.
+- 상세: [TD-051 기술 명세](tasks/td/TD-051-homing-mode-confirmation.md)

@@ -450,10 +450,22 @@ Examples:
 ```
 
 Homing은 대상 축이 이미 Operation Enabled인 상태에서 요청한다. 서버는 대상 축의
-잔여 Start bit를 정리하고 Homing 모드에서 Stop의 Halt bit를 해제한 뒤 새 Start
-상승 에지를 보낸다. 자동 Enable/Fault Reset은 수행하지 않는다. API Success는
-요청 접수이며 실제 완료는 Homing 상태와 Referenced feedback으로 확인한다.
-([TD-049](tasks/td/TD-049-homing-halt-clear.md))
+잔여 Start=0을 먼저 전송하고 Homing 모드를 요청한다. 모든 대상 축의 실제
+Mode display(0x6061)=6을 확인한 뒤 Halt=0/Start=0 주기를 전달하고 새 Start
+상승 에지를 보낸다. 자동 Enable/Fault Reset은 수행하지 않는다.
+
+모드 확인은 최대 2초 동안 비동기로 대기한다. 이때 Homing 상태는 `starting`이며
+PDO·Feedback·Heartbeat 및 다른 TCP 요청 처리는 계속된다. Start 전송 후 `running`으로
+전환하고 원래 request_id의 Success를 반환한다. 실제 완료는 Homing 상태와
+Referenced feedback으로 별도 확인한다. 확인 기한 내 전환되지 않으면 `TIMEOUT`으로
+실패하며 Start=0/Halt=1을 유지하고 원래 요청 모드로 복원한다. 이전 운전을 자동 재개하지 않는다.
+
+준비/실행 중 Home 재요청은 `OPERATION_CONFLICT`로 거부한다. 서버가 하나의 Homing
+작업을 관리하므로 다른 축을 지정한 재요청도 최초 대상 축·복귀 모드를 덮어쓰지 않는다.
+Stop·Disable·Drive Fault·권한 상실·연결 종료·Bus 복구 이후에는 대기하던 요청이
+뒤늦게 Start를 전송하지 않는다. 정상 완료 시 최초 PP/PV 등 운전 모드로 복귀한다.
+([TD-049](tasks/td/TD-049-homing-halt-clear.md),
+[TD-051](tasks/td/TD-051-homing-mode-confirmation.md))
 
 
 절대 위치 이동:
