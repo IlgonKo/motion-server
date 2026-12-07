@@ -40,6 +40,14 @@
 - 사용자 승인에 따라 실제 Mode display 확인·2초 비동기 전환 대기·중복 거부·실패/취소 경계와 회귀 계획을 TD-051에 등록했다.
 - 조사 중 물리 축에는 상태/OD 조회만 수행했고 추가 Homing 명령은 보내지 않았다.
 
+### RF-021 Android Axis Control Panel 등록
+
+- Android에서 기존 Motion Server API를 사용하는 Axis Control Panel 요구를 RF-021로 등록했다.
+- 기존 Tkinter 화면의 Android UI 재작성과 Python 통신·데이터 처리 코드 재사용 경계를 정리했다.
+- Kivy/APK 및 태블릿 가로 화면은 검토 후보로 기록하고, 기술 선정·초기 기능 범위는 확정하지 않았다.
+- Jog 터치 처리, 앱 백그라운드·화면 꺼짐, Heartbeat·제어권·재연결 정책과 APK 배포를 구현 전 결정 사항으로 남겼다.
+- 상세 RF와 Remaining Tasks를 추가했다. 이번 작업은 문서 등록이며 구현·기기 시험·커밋·푸쉬는 수행하지 않았다.
+
 ### TD-050 사용자 수동 시험 완료 및 종료
 
 - 사용자가 파라미터 저장 수동 시험 완료를 확인했다.

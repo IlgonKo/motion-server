@@ -342,6 +342,18 @@ Tech Debt 상태 값은 `open`, `in_progress`, `complete`를 사용한다.
 - 상태 의미: 구현 완료가 아닌 향후 개발 범위 변경. 기존 설계와 미결 사항은 상세 문서에 참고 이력으로 보존한다.
 - 상세: [RF-020 기능 명세](../control_panel/gamepad_control_panel/doc/RF-020-dualsense-haptic-feedback.md)
 
+### RF-021 Android Axis Control Panel
+
+- 상태: `planned`
+- 우선순위: 미정
+- 진행: Android 지원 요구 등록. 구현 방식·초기 기능 범위 확정 전.
+- 요약: 기존 Motion Server TCP/JSON API와 Python 통신·데이터 처리 코드를 활용해 Android용 축 제어 Panel을 제공한다.
+- 완료 조건:
+  - 지원 Android 기기에서 APK 설치·연결 및 확정된 초기 축 제어·상태 표시 기능이 동작한다.
+  - Heartbeat·제어권·연결 단절과 Jog/앱 생명주기 정책을 실기기에서 검증한다.
+  - 공통 코드 변경 시 기존 Windows/Linux Panel 회귀가 통과하고 배포·사용 안내를 제공한다.
+- 상세: [RF-021 기능 명세](tasks/rf/RF-021-android-axis-control-panel.md)
+
 ## Tech Debt
 
 ### TD-003 Axis Server 과거 명칭 잔존
