@@ -15,7 +15,7 @@ from motion_server.failure import (
     AuthorityRequiredException, InvalidStateException, OperationConflictException,
     OperationTimeoutException, OperationException,
 )
-from motion_server.handlers.command.axis_state import stop_axes
+from motion_server.handlers.command.axis_state import disable, enable, stop_axes
 from motion_server.handlers.command.jog import (
     RESTORE_MODE_TIMEOUT, cancel_all_jog_transitions, start_jog, stop_jog,
 )
@@ -233,6 +233,39 @@ class JogModeTransitionTest(unittest.TestCase):
         with self.assertRaises(InvalidStateException):
             start.poll()
         self.assertTrue(all(not frame[0][1] & 0x30 for frame in self.runtime.sent))
+
+    def test_disable_neutralizes_jog_preparation_running_and_restoration(self):
+        for phase in ("entering", "running", "restoring"):
+            with self.subTest(phase=phase):
+                self.setUpRuntime()
+                pending = None
+                if phase == "entering":
+                    pending = self.start()
+                else:
+                    self.running()
+                    if phase == "restoring":
+                        pending = self.stop()
+                        self.poll_frames(pending, 4)
+                        self.assertEqual(self.runtime.slaves[0].rxpdo.mode_of_operation, 1)
+                pdo = self.runtime.slaves[0].rxpdo
+                pdo.target_velocity = 123
+                pdo.velocity_offset = 45
+                with (
+                    patch("motion_server.handlers.command.axis_state.exchange"),
+                    patch("motion_server.handlers.command.axis_state.axes_status_message", return_value={}),
+                ):
+                    disable({"cmd": "system/axis/disable", "axis": 0},
+                            self.runtime, self.state, self.client)
+                    self.assertEqual(pdo.controlword, 0x0007)
+                    self.assertEqual((pdo.target_velocity, pdo.velocity_offset), (0, 0))
+                    enable({"cmd": "system/axis/enable", "axis": 0},
+                           self.runtime, self.state, self.client)
+                commands = self.runtime.commands()
+                if pending is not None:
+                    with self.assertRaises(InvalidStateException):
+                        pending.poll()
+                self.assertEqual(self.runtime.commands(), commands)
+                self.assertEqual(pdo.controlword, 0x000F)
 
     def test_mode_deadline_is_100ms_not_two_seconds(self):
         pending = self.start()

@@ -291,6 +291,47 @@ class HomingModeTransitionTest(unittest.TestCase):
         self.assertEqual(runtime.slaves[0].rxpdo.controlword, 7)
         self.assertEqual(runtime.start_edges, [])
 
+    def test_disable_clears_homing_and_velocity_before_first_mode_restore_pdo(self):
+        for running in (False, True):
+            with self.subTest(running=running):
+                runtime = DelayedModeRuntime()
+                state = stop_state(["pv", "pv"])
+                pending = home(runtime, state, (0, 1))
+                if running:
+                    advance(runtime, pending)
+                for slave in runtime.slaves:
+                    slave.rxpdo.target_velocity = 200
+                    slave.rxpdo.velocity_offset = 50
+                peer_stop_cw = runtime.slaves[1].rxpdo.controlword & ~0x10
+                frames = []
+                send = runtime.send_processdata
+
+                def record():
+                    frames.append([
+                        (s.rxpdo.mode_of_operation, s.rxpdo.controlword,
+                         s.rxpdo.target_velocity, s.rxpdo.velocity_offset)
+                        for s in runtime.slaves
+                    ])
+                    send()
+
+                with (
+                    patch.object(runtime, "send_processdata", side_effect=record),
+                    patch("motion_server.handlers.command.axis_state.axes_status_message", return_value={}),
+                ):
+                    disable({"cmd": "system/axis/disable", "axis": 0}, runtime, state, {"id": 1})
+
+                self.assertEqual(frames[0][0], (6, 0x0007, 0, 0))
+                for axis_index in (0, 1):
+                    restored = next(frame[axis_index] for frame in frames if frame[axis_index][0] == 3)
+                    expected_cw = 0x0007 if axis_index == 0 else peer_stop_cw
+                    self.assertEqual(restored[1:], (expected_cw, 0, 0))
+                self.assertTrue(peer_stop_cw & 0x0008)
+                self.assertEqual(state["homing"]["state"], "stopped")
+                self.assertEqual(state["motion_modes"], ["pv", "pv"])
+                if not running:
+                    with self.assertRaises(InvalidStateException):
+                        pending.poll()
+
     def test_same_runtime_recovery_cancels_pending_home(self):
         for operation, args in ((reconnect_runtime, ()), (restart_axis_runtime, (0,))):
             runtime, _session, state = recovery_state()

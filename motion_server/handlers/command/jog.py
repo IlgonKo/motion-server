@@ -7,7 +7,8 @@ from motion_server.api import public_command_name, selected_single_axis
 from motion_server.api.deferred import DeferredResponse
 from motion_server.app.standstill import MOVING_STATUSWORD_BIT
 from motion_server.control.axis_operations import (
-    disabled_operation_axes, hold_axis_at_actual_position, update_motion_mode_summary,
+    clear_axis_velocity_command, disabled_operation_axes,
+    hold_axis_at_actual_position, update_motion_mode_summary,
 )
 from motion_server.control.pdo_contract import require_pdo_fields_for_mode
 from motion_server.device_manager.profile_access import axis_device_profile
@@ -56,10 +57,7 @@ def _clear_motion(runtime, state, axis):
     slave = runtime.slaves[axis]
     slave.rxpdo.controlword &= ~JOG_BITS
     hold_axis_at_actual_position(runtime, state, axis)
-    runtime.sync_velocity_command(axis, 0.0)
-    for name in ("target_velocity", "velocity_offset"):
-        if slave.rxpdo.has_field(name):
-            setattr(slave.rxpdo, name, 0)
+    clear_axis_velocity_command(runtime, axis)
 
 
 @dataclass

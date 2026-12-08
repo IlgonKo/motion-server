@@ -9,6 +9,7 @@ from motion_server.app.cycle import exchange
 from motion_server.handlers.status import axes_status_message
 from motion_server.control.axis_operations import (
     axis_count,
+    clear_axis_velocity_command,
     hold_axis_at_actual_position,
     operation_enabled_axes,
 )
@@ -38,10 +39,14 @@ def request_axis_halt(runtime, axis_index):
     slave.rxpdo.controlword = int(slave.rxpdo.controlword) | HALT_BIT
 
 
-def stop_axis_motion(runtime, state, axis_index):
+def stop_axis_motion(runtime, state, axis_index, *, disabling=False):
     from motion_server.handlers.command.jog import cancel_jog_transition
-    cancel_jog_transition(runtime, state, axis_index, "axis_stop")
+    reason = "axis_disabled" if disabling else "axis_stop"
     try:
+        cancel_jog_transition(runtime, state, axis_index, reason)
+        if disabling:
+            # A mode change or Servo On must never revive a retained velocity.
+            clear_axis_velocity_command(runtime, axis_index)
         hold_axis_at_actual_position(runtime, state, axis_index)
         runtime.sync_trajectory_to_actual_position(axis_index)
 
@@ -49,7 +54,7 @@ def stop_axis_motion(runtime, state, axis_index):
         enabled = axis_index in operation_enabled_axes(runtime, [axis_index])
         motion_mode = state["motion_modes"][axis_index]
 
-        if motion_mode == "pv":
+        if motion_mode == "pv" and not disabling:
             slave.rxpdo.target_velocity = 0
             runtime.sync_velocity_command(axis_index, 0.0)
         elif motion_mode == "jog":
@@ -74,7 +79,7 @@ def stop_motion_axes(runtime, state, axes):
 def disable_axis_motion(runtime, state, axis_index):
     stop_failure = None
     try:
-        stop_axis_motion(runtime, state, axis_index)
+        stop_axis_motion(runtime, state, axis_index, disabling=True)
     except MotionServerException as exc:
         stop_failure = exc
 
@@ -341,23 +346,25 @@ def disable(message, runtime, state, client):
         state["trajectory"] = inactive_trajectory_state("axis_disable")
 
     homing = state.get("homing", {})
-    if homing.get("active") and set(axes) & set(homing.get("axes", [])):
-        finish_homing(runtime, state, "stopped", "Homing stopped by axis/disable.")
-
-    def disable_axis(axis_index):
-        from motion_server.handlers.command.jog import cancel_jog_transition
-        cancel_jog_transition(runtime, state, axis_index, "axis_disabled")
-        hold_axis_at_actual_position(runtime, state, axis_index)
-        set_axis_controlword(runtime, axis_index, 0x0007)
-
+    stop_homing = homing.get("active") and set(axes) & set(homing.get("axes", []))
+    result = None
+    failure = None
     try:
-        result = collect_target_results(axes, disable_axis)
+        result = disable_motion_axes(runtime, state, axes)
     except MotionServerException as exc:
-        raise_operation_rejected(client, command, str(exc))
-        return
-    if isinstance(result, PartialFailure):
-        raise_operation_rejected(client, command, "Axis command partially failed.")
-    runtime.set_target_positions(state["target_positions"])
+        failure = exc
+
+    if stop_homing:
+        try:
+            # Outputs for the selected axes are already disabled before the
+            # Homing cleanup sends PDOs or restores the previous mode.
+            finish_homing(runtime, state, "stopped", "Homing stopped by axis/disable.")
+        except MotionServerException as exc:
+            if failure is None and not isinstance(result, PartialFailure):
+                failure = exc
+
+    if failure is not None:
+        raise failure
     exchange(runtime, cycles=3)
     runtime.logger.status(
         "Received axis/disable: "

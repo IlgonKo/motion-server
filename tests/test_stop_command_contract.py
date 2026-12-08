@@ -1,8 +1,9 @@
 import unittest
 from types import SimpleNamespace
+from unittest.mock import patch
 
 from motion_server.failure import DeviceAccessException, PartialFailure
-from motion_server.handlers.command.axis_state import stop_axes
+from motion_server.handlers.command.axis_state import disable, enable, stop_axes
 
 
 class ReceivePdo:
@@ -10,6 +11,9 @@ class ReceivePdo:
         self.controlword = controlword
         self._target_velocity = target_velocity
         self.target_velocity_error = target_velocity_error
+
+    def has_field(self, field):
+        return hasattr(self, field)
 
     @property
     def target_velocity(self):
@@ -175,6 +179,62 @@ class StopCommandContractTest(unittest.TestCase):
                 stop_state(["pv"]),
                 {"id": "client"},
             )
+
+
+class DisableCommandContractTest(unittest.TestCase):
+    def test_disable_clears_all_mapped_velocity_commands_before_reenable(self):
+        for mode, axis_ids in (("pv", [0, 1]), ("pp", [0]), ("csp", [0])):
+            with self.subTest(mode=mode, axes=axis_ids):
+                runtime = StopRuntime([
+                    axis(enabled=True, controlword=0x001F, actual_position=12.0, target_velocity=250),
+                    axis(enabled=True, controlword=0x000F, actual_position=34.0, target_velocity=-300),
+                    axis(enabled=True, controlword=0x001F, actual_position=56.0, target_velocity=400),
+                ])
+                runtime.slaves[0].rxpdo.velocity_offset = 25
+                state = stop_state([mode, mode, mode])
+                state["trajectory"] = {"active": mode == "csp", "axes": [0, 1]}
+                client = {"id": 1}
+                args = {"axes": axis_ids} if len(axis_ids) > 1 else {"axis": axis_ids[0]}
+                scope = "axes" if len(axis_ids) > 1 else "axis"
+                outputs = []
+
+                def record_exchange(runtime, *, cycles):
+                    outputs.append([
+                        (s.rxpdo.controlword, s.rxpdo.target_velocity, getattr(s.rxpdo, "velocity_offset", 0))
+                        for s in runtime.slaves
+                    ])
+
+                with (
+                    patch("motion_server.handlers.command.axis_state.exchange", side_effect=record_exchange),
+                    patch("motion_server.handlers.command.axis_state.axes_status_message", return_value={}),
+                ):
+                    disable(dict(cmd=f"system/{scope}/disable", **args), runtime, state, client)
+                    enable(dict(cmd=f"system/{scope}/enable", **args), runtime, state, client)
+
+                for axis_index in axis_ids:
+                    self.assertEqual(outputs[0][axis_index], (0x0007, 0, 0))
+                    self.assertEqual(outputs[1][axis_index], (0x000F, 0, 0))
+                    self.assertEqual(runtime.velocity_commands[axis_index], 0.0)
+                self.assertEqual(runtime.motion_targets, [12.0, 34.0 if 1 in axis_ids else 100.0, 100.0])
+                self.assertEqual(outputs[0][2], (0x001F, 400, 0))
+                self.assertFalse(state["trajectory"]["active"])
+                self.assertEqual(state["motion_modes"], [mode, mode, mode])
+
+    def test_velocity_clear_failure_still_attempts_disable_for_all_axes(self):
+        runtime = StopRuntime([
+            axis(enabled=True, controlword=0x000F, actual_position=1.0, target_velocity=100,
+                 error=OSError("target velocity write failed")),
+            axis(enabled=True, controlword=0x000F, actual_position=2.0, target_velocity=100),
+        ])
+        with patch("motion_server.handlers.command.axis_state.exchange") as exchange:
+            result = disable({"cmd": "system/axes/disable", "axes": [0, 1]}, runtime,
+                             stop_state(["pv", "pv"]), {"id": 1})
+        self.assertIsInstance(result, PartialFailure)
+        self.assertEqual(result.succeeded, [1])
+        self.assertEqual(result.failed[0].target, 0)
+        self.assertIsInstance(result.failed[0].exception, DeviceAccessException)
+        self.assertEqual([s.rxpdo.controlword for s in runtime.slaves], [0x0007, 0x0007])
+        exchange.assert_called_once_with(runtime, cycles=3)
 
 
 if __name__ == "__main__":

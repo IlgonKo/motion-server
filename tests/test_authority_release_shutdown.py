@@ -27,7 +27,10 @@ class Runtime:
             SimpleNamespace(
                 txpdo=SimpleNamespace(statusword=value, actual_position=float(index + 1),
                                       mode_of_operation_display=3),
-                rxpdo=SimpleNamespace(controlword=0x000F, target_velocity=100),
+                rxpdo=SimpleNamespace(
+                    controlword=0x000F, target_velocity=100,
+                    has_field=lambda field: field == "target_velocity",
+                ),
             )
             for index, value in enumerate(statuswords)
         ]
@@ -196,6 +199,9 @@ class AuthorityReleaseShutdownTest(unittest.TestCase):
     def test_stop_and_fallback_partial_failure_retains_authority(self):
         class FailingVelocityPdo:
             controlword = 0x000F
+
+            def has_field(self, field):
+                return field == "target_velocity"
 
             @property
             def target_velocity(self):

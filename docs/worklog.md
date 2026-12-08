@@ -6,6 +6,29 @@
 
 ## 2026-12-08
 
+### TD-052 실제·가상 Y축 Servo Off/On 인수 및 완료
+
+- DT-Demo 실제 Y축 1과 Soft ESC Y축 4에 `+2 mm/s`를 지령하고 Stop 없이 Servo Off/On했다.
+  두 단계의 송신 PDO에서 `0x60FF`와 `0x60B1`이 모두 0이었다.
+- 재인가 후 1초 관측 동안 두 축의 속도는 `0 mm/s`로 유지됐다. 정지 위치 대비 최대 변화는
+  실제 `0.016 mm`, 가상 `0 mm`였다. 새 `-2 mm/s` 지령은 양쪽에서 정상 동작했다.
+- 시험 후 대상 축 Servo Off, 제어권 반납, 서버 정상 상태를 확인했다. TD-052를 완료 처리했다.
+
+### TD-052 공통 Disable 구현 및 격리 Soft ESC 검증
+
+- 단축·다축 Disable을 제어권 안전 종료와 같은 축별 경로에 연결했다. 매핑된 목표 속도와 속도 오프셋,
+  서버 속도 지령을 정리하고 Homing 이전 모드 복원 전에 선택 축의 Servo Off를 적용했다.
+- 기존본과 수정본을 두 가상 CMMT 축에서 비교했다. Servo Off 후 새 속도 지령 없이 Servo On할 때
+  `0x60FF`가 `+8/-8`에서 `0/0`으로 바뀌었다. 수정본은 정지 상태를 유지했고 새 속도 지령으로 정상 운전했다.
+- Jog·Homing·PP·PV·CSP 및 부분 실패를 포함한 Python 회귀 147건 통과. 실장비 인수 대기.
+
+### TD-052 Servo Off 이후 PV 잔류 지령 등록
+
+- DT Demo Sync Pendant 전환 뒤 Y축 재인가 이동·Fault 발생 로그와 Motion Server f94580d의
+  Disable 경로를 대조했다. 직접 API는 내부 속도를 초기화하지만 RxPDO 0x60FF를 보존했다.
+- Jog·Homing·PP·CSP 비교, 공통 Disable helper 적용 방향, Homing의 PV 복귀 전 출력 확인과
+  격리 Soft ESC 우선 시험을 TD-052에 기록했다. 소스 구현과 장치 동작 시험은 하지 않았다.
+
 ### TD-046 Jog 검증 마무리
 
 - 250 ms 기준 저속 Sync X/Y/Z 정지·PP 복원, 실축 Y 복원 중 Start 거부와 복원 후 새 Start를 확인했다.

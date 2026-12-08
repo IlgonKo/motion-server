@@ -30,6 +30,14 @@ def hold_axis_at_actual_position(runtime, state, axis_index):
     )
 
 
+def clear_axis_velocity_command(runtime, axis_index):
+    runtime.sync_velocity_command(axis_index, 0.0)
+    rxpdo = runtime.slaves[axis_index].rxpdo
+    for field in ("target_velocity", "velocity_offset"):
+        if rxpdo.has_field(field):
+            setattr(rxpdo, field, 0)
+
+
 def hold_faulted_axes(runtime, state):
     axes = set(faulted_axes(runtime))
     handled = state.setdefault("handled_drive_fault_axes", set())
@@ -46,10 +54,7 @@ def _cancel_faulted_axis(runtime, state, axis_index):
     # Remove motion/start/reset bits and Enable Operation before changing mode.
     slave.rxpdo.controlword = 0x0007
     hold_axis_at_actual_position(runtime, state, axis_index)
-    runtime.sync_velocity_command(axis_index, 0.0)
-    for field in ("target_velocity", "velocity_offset"):
-        if slave.rxpdo.has_field(field):
-            setattr(slave.rxpdo, field, 0)
+    clear_axis_velocity_command(runtime, axis_index)
 
     mode = state["motion_modes"][axis_index]
     homing = state.get("homing", {})

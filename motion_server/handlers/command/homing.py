@@ -5,17 +5,20 @@ from motion_server.app.cycle import exchange
 from motion_server.api.encoder import public_homing_state
 from motion_server.control.axis_operations import (
     axis_count,
+    clear_axis_velocity_command,
     configure_mode_code,
     configure_motion_mode,
     disabled_operation_axes,
+    hold_axis_at_actual_position,
     update_motion_mode_summary,
 )
 from motion_server.api import parse_axis_indices
 from motion_server.api.encoder import status_data
 from motion_server.api.deferred import DeferredResponse
 from motion_server.failure import (
-    AuthorityRequiredException, InvalidArgumentException, InvalidStateException,
-    MotionServerException, OperationConflictException, OperationTimeoutException,
+    AuthorityRequiredException, DeviceAccessException, InvalidArgumentException,
+    InvalidStateException, MotionServerException, OperationConflictException,
+    OperationTimeoutException,
 )
 from motion_server.app.state import inactive_homing_state
 
@@ -74,7 +77,19 @@ def finish_homing(runtime, state, result, message):
     if not axes:
         return
 
+    if result == "stopped":
+        # Invalidate any pending start before sending the cancellation. A
+        # restored PV/PP/CSP mode must receive neutral outputs on its first PDO.
+        homing.pop("_start_pending", None)
+        homing.update(active=False, state=result, message=message)
     set_homing_start_bit(runtime, axes, False)
+    if result == "stopped":
+        try:
+            for axis in axes:
+                clear_axis_velocity_command(runtime, axis)
+                hold_axis_at_actual_position(runtime, state, axis)
+        except (AttributeError, IndexError, OSError, TypeError, ValueError) as exc:
+            raise DeviceAccessException("homing_stop") from exc
     exchange(runtime, cycles=2)
 
     original_modes = homing.get("original_motion_modes", {})

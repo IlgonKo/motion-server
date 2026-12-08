@@ -1032,3 +1032,15 @@ Tech Debt 상태 값은 `open`, `in_progress`, `complete`를 사용한다.
   - 준비/실행 중 중복 요청, Stop/Fault/연결 종료가 기존 작업·다른 축에 잘못된 지령을 남기지 않는다.
   - 관련 자동 회귀와 수정본 실축의 시작·완료·원래 모드 복귀 확인을 기록한다.
 - 상세: [TD-051 기술 명세](tasks/td/TD-051-homing-mode-confirmation.md)
+
+### TD-052 Servo Off 시 운전 지령 정리 및 재인가 후 이전 동작 방지
+
+- 상태: `complete`
+- 우선순위: 높음
+- 진행: Python 회귀 147건, 격리 Soft ESC, DT-Demo 실제·가상 Y축 PV Servo Off/On 인수 완료.
+- 요약: Disable 및 제어권 안전 종료의 축 제어를 공통화하여 Servo On 시 이전 운전 지령이 다시 적용되지 않도록 한다.
+- 완료 조건:
+  - 단축/다축 Disable에서 PV `0x60FF`와 서버 속도 지령을 0으로 정리하고 공통 비활성화 경로를 사용한다.
+  - 격리 Soft ESC의 PV Stop 없이 Servo Off/On 시험에서 새 지령 없이 축이 움직이지 않는다.
+  - Jog·Homing·PP·CSP에서 이전 지령이 재개되지 않는다. Homing의 PV 복귀 전 지령 정리와 부분 실패를 검증한다.
+- 상세: [TD-052 기술 명세](tasks/td/TD-052-servo-off-motion-command-clear.md)
