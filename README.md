@@ -109,7 +109,7 @@ Axis/IO Control Panel or reference client
   -> Festo CMMT-AS
 ```
 
-Use the scripts under `scripts/host` and `scripts/windows`
+Use the scripts under `scripts/docker/linux` and `scripts/windows`
 for the current recommended entry points.
 
 ## Recommended real-drive startup
@@ -122,16 +122,23 @@ sudo apt-get install -y docker.io docker-compose-plugin
 sudo usermod -aG docker "$USER"
 # Log out and back in after adding the docker group.
 
-bash scripts/host/adapters.sh
-bash scripts/host/start.sh
+bash scripts/docker/linux/list_ethercat_nics.sh
+bash scripts/docker/linux/start.sh
 ```
 
-`scripts/host/start.sh` starts the existing Motion Server image. Rebuild the
+`scripts/docker/linux/start.sh` starts the existing Motion Server image. Rebuild the
 server image only after changing the Motion Server Dockerfile or dependencies:
 
 ```bash
-bash scripts/host/start.sh --build
+bash scripts/docker/linux/rebuild.sh
 ```
+
+The checkout is bind-mounted into the Linux container: Python source edits need
+a container recreation with `start.sh`, not an image rebuild. `rebuild.sh` builds
+the image before replacing the server container; a build failure leaves the
+running container untouched. Stop it with `bash scripts/docker/linux/stop.sh`.
+See the [scripts guide](scripts/README.md) for the layout, renamed paths and
+Windows Docker Mock commands.
 
 Runtime settings are stored in `.env`:
 
@@ -159,8 +166,9 @@ ls -la
 cat .env
 ```
 
-The host scripts pass this file explicitly to Docker Compose with
-`--env-file .env`. When `scripts/host/start.sh` runs, it prints the backend,
+The Docker scripts combine .env and device configuration using the shared
+configuration parser, then pass .runtime/compose.env explicitly to Compose.
+When `scripts/docker/linux/start.sh` runs, it prints the backend,
 bus layout, and interface values it read from `.env`.
 
 For a three-axis mock backend, use:
@@ -174,13 +182,13 @@ For multiple same-profile CiA402 slaves, edit `.env` once:
 
 ```bash
 nano .env
-bash scripts/host/start.sh
+bash scripts/docker/linux/start.sh
 ```
 
 Or use the start helper:
 
 ```bash
-bash scripts/host/start.sh
+bash scripts/docker/linux/start.sh
 docker logs -f motion-server
 ```
 
@@ -239,7 +247,7 @@ in initialization-error state with its TCP service available.
 Linux local Motion Server control and visualization:
 
 ```bash
-bash scripts/host/panel.sh
+bash scripts/docker/linux/axis_panel.sh
 ```
 
 The panel runs in a separate `axis_panel` container, connects directly to the
@@ -254,7 +262,7 @@ removes the container. The image is not rebuilt every time. Rebuild it only
 after changing the panel Dockerfile or dependencies:
 
 ```bash
-bash scripts/host/panel.sh --build
+bash scripts/docker/linux/axis_panel.sh --build
 ```
 
 Control panel source code is grouped under `control_panel/`.
@@ -322,12 +330,12 @@ CMMT device profile as real axes.
 
 The panel needs an active Linux desktop/X11 session. The boot service starts
 only the Motion Server container; open the panel manually with
-`bash scripts/host/panel.sh` after logging into the desktop.
+`bash scripts/docker/linux/axis_panel.sh` after logging into the desktop.
 
 To start the Dockerized PySOEM server automatically when the Ubuntu PC boots:
 
 ```bash
-sudo bash scripts/host/service.sh install
+sudo bash scripts/docker/linux/service.sh install
 systemctl status motion-server.service
 docker logs -f motion-server
 ```
@@ -353,7 +361,7 @@ sudo systemctl restart motion-server.service
 To remove the boot service:
 
 ```bash
-sudo bash scripts/host/service.sh uninstall
+sudo bash scripts/docker/linux/service.sh uninstall
 ```
 
 If the boot service fails, check the systemd and container logs:
@@ -388,7 +396,7 @@ docker pull ubuntu:24.04
 Windows PowerShell, only when the EtherCAT device is connected to Windows:
 
 ```powershell
-.\scripts\windows\motion_server.ps1
+.\scripts\windows\start.ps1
 ```
 
 ## Update the Ubuntu EtherCAT host
@@ -418,8 +426,10 @@ control_panel/common/protocol/ Shared response decoding and Heartbeat helpers fo
 diagnostics/         Adapter listing, PDO dump, and smoke-test utilities
 docker/motion_server/  Motion Server Dockerfile and compose file
 docker/axis_panel/   Axis Control Panel Dockerfile
-scripts/host/        Ubuntu EtherCAT host commands: start, stop, panel, service, adapters
-scripts/windows/     Windows sync helper and optional direct Motion Server launcher
+scripts/docker/linux/ Linux Docker: start, stop, rebuild, axis_panel, service, list_ethercat_nics
+scripts/docker/windows/ Windows Docker Mock: start, stop, rebuild
+scripts/linux/       Linux host CPU isolation
+scripts/windows/     Windows native start, panels, package build and service registration
 ethercat/            Mock/PySOEM EtherCAT transport, distributed clock, and WKC code
 device/pdo_metadata/ PDO mapping entry and data type metadata helpers
 device/cia402/       Common CiA402 state machine

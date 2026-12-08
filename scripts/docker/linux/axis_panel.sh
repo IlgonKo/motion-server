@@ -1,11 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-PROJECT_ROOT="$(cd "${SCRIPT_DIR}/../.." && pwd)"
-COMPOSE_FILE="${PROJECT_ROOT}/docker/motion_server/compose.yaml"
-ENV_FILE="${PROJECT_ROOT}/.env"
-source "${PROJECT_ROOT}/scripts/env.sh"
+source "$(dirname "${BASH_SOURCE[0]}")/common.sh"
 SERVER_CONTAINER_NAME="${MOTION_SERVER_CONTAINER_NAME:-motion-server}"
 DISPLAY_VALUE="${DISPLAY:-:0}"
 BUILD_PANEL=0
@@ -17,7 +13,7 @@ case "${1:-}" in
     BUILD_PANEL=1
     ;;
   *)
-    echo "Usage: bash scripts/host/panel.sh [--build]"
+    echo "Usage: bash scripts/docker/linux/axis_panel.sh [--build]"
     exit 2
     ;;
 esac
@@ -25,7 +21,7 @@ esac
 if ! docker ps --format '{{.Names}}' | grep -qx "${SERVER_CONTAINER_NAME}"; then
   echo "Container '${SERVER_CONTAINER_NAME}' is not running."
   echo "Start it first:"
-  echo "  bash scripts/host/start.sh"
+  echo "  bash scripts/docker/linux/start.sh"
   exit 1
 fi
 

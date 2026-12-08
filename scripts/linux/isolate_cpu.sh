@@ -22,7 +22,7 @@ load_env() {
 require_root() {
   if [[ "$(id -u)" -ne 0 ]]; then
     echo "Run with sudo:"
-    echo "  sudo bash scripts/host/isolate_cpu.sh ${ACTION}"
+    echo "  sudo bash scripts/linux/isolate_cpu.sh ${ACTION}"
     exit 1
   fi
 }
@@ -159,7 +159,7 @@ case "${ACTION}" in
     status_isolation
     ;;
   *)
-    echo "Usage: bash scripts/host/isolate_cpu.sh {install|revert|status}"
+    echo "Usage: bash scripts/linux/isolate_cpu.sh {install|revert|status}"
     exit 2
     ;;
 esac

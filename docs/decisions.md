@@ -697,6 +697,14 @@ Device Profile + ESI
 - 영향: TD-020은 Compose, host script, systemd installer, 문서와 legacy naming 검사를 직접
   전환한다. 기존 설치는 문서화된 일회성 cleanup 후 신규 service를 설치해야 한다.
 
+- 후속 결정(2026-12-08): DT Demo의 스크립트 구조를 참조해 Linux Docker 실행 도구를
+  `scripts/docker/linux`, Windows Docker Mock 실행 도구를 `scripts/docker/windows`로 구분한다.
+  각 환경에 `start/stop/rebuild/common` 진입점·공통 파일을 둔다. Windows native는
+  `scripts/windows/start.ps1`, Linux host CPU 설정은 `scripts/linux/isolate_cpu.sh`를 사용한다.
+  이전 경로 alias 없이 문서·호출·테스트를 함께 이동한다.
+  Windows Docker는 Mock 시험용이며 실제 EtherCAT은 기존 Windows native/Linux Docker에서 실행한다.
+  서버 API·서비스 등록 계약·장치 설정 형식은 변경하지 않는다.
+
 ## DEC-032 Startup INFO 로그는 적용 중인 Server Runtime 요약만 제공
 
 - 상태: `accepted`

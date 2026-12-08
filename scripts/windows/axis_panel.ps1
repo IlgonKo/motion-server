@@ -5,7 +5,7 @@ param(
 )
 
 $ProjectRoot = Resolve-Path (Join-Path $PSScriptRoot "..\..")
-. (Join-Path $PSScriptRoot "env.ps1")
+. (Join-Path $PSScriptRoot "common.ps1")
 $PanelConfigRoot = Join-Path $ProjectRoot "control_panel\axis_control_panel"
 $PanelEnvPath = Join-Path $PanelConfigRoot ".env"
 $PanelEnv = Read-DotEnvFile -Path $PanelEnvPath -Python $Python

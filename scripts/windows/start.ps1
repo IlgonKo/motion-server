@@ -8,7 +8,7 @@ param(
 )
 
 $ProjectRoot = Resolve-Path (Join-Path $PSScriptRoot "..\..")
-. (Join-Path $PSScriptRoot "env.ps1")
+. (Join-Path $PSScriptRoot "common.ps1")
 $AxisEnv = Import-AxisServerEnv -ProjectRoot $ProjectRoot -Python $Python
 
 if ([string]::IsNullOrWhiteSpace($Interface)) {

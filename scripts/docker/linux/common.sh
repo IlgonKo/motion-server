@@ -1,4 +1,9 @@
 #!/usr/bin/env bash
+# Shared paths and configuration export; sourcing does not start Docker.
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+PROJECT_ROOT="$(cd "${SCRIPT_DIR}/../../.." && pwd)"
+COMPOSE_FILE="${PROJECT_ROOT}/docker/motion_server/compose.yaml"
+ENV_FILE="${PROJECT_ROOT}/.env"
 
 prepare_compose_env_file() {
   local project_root="$1"
@@ -22,4 +27,9 @@ prepare_compose_env_file() {
   ) > "${combined_env}" || return 1
 
   printf '%s\n' "${combined_env}"
+}
+
+load_compose_environment() {
+  COMPOSE_ENV_FILE="$(prepare_compose_env_file "${PROJECT_ROOT}")"
+  COMPOSE=(docker compose -f "${COMPOSE_FILE}" --env-file "${COMPOSE_ENV_FILE}")
 }

@@ -40,7 +40,7 @@ sudo systemctl disable --now ros-cia402-axis-server.service 2>/dev/null || true
 sudo rm -f /etc/systemd/system/ros-cia402-axis-server.service
 sudo systemctl daemon-reload
 docker rm -f ros_cia402_motion_server ros2_cia402_pysoem_host 2>/dev/null || true
-sudo bash scripts/host/service.sh install
+sudo bash scripts/docker/linux/service.sh install
 ```
 
 운영 script는 위 legacy 이름을 자동 탐색하거나 fallback하지 않는다.

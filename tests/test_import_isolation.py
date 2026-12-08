@@ -75,7 +75,7 @@ assert dict(os.environ) == before
 
     def test_windows_script_uses_application_entrypoint(self):
         project_root = Path(__file__).resolve().parents[1]
-        script = (project_root / "scripts" / "windows" / "motion_server.ps1")
+        script = (project_root / "scripts" / "windows" / "start.ps1")
         text = script.read_text(encoding="utf-8")
 
         self.assertIn('"-m",', text)
@@ -85,7 +85,7 @@ assert dict(os.environ) == before
     @unittest.skipUnless(os.name == "nt", "Windows PowerShell regression test")
     def test_windows_env_loader_works_outside_project_directory(self):
         project_root = Path(__file__).resolve().parents[1]
-        env_script = project_root / "scripts" / "windows" / "env.ps1"
+        env_script = project_root / "scripts" / "windows" / "common.ps1"
         with tempfile.TemporaryDirectory() as config_dir, tempfile.TemporaryDirectory() as outside_dir:
             config_root = Path(config_dir)
             (config_root / ".env").write_text(
@@ -128,7 +128,7 @@ assert dict(os.environ) == before
     @unittest.skipUnless(os.name == "nt", "Windows PowerShell regression test")
     def test_windows_pythonpath_does_not_accumulate_project_root(self):
         project_root = Path(__file__).resolve().parents[1]
-        env_script = project_root / "scripts" / "windows" / "env.ps1"
+        env_script = project_root / "scripts" / "windows" / "common.ps1"
         command = (
             f". '{env_script}'; "
             "$env:PYTHONPATH = 'C:\\external'; "

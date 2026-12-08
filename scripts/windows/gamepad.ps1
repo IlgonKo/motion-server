@@ -7,7 +7,7 @@ param(
 $ErrorActionPreference = "Stop"
 
 $ProjectRoot = Resolve-Path (Join-Path $PSScriptRoot "..\..")
-. (Join-Path $PSScriptRoot "env.ps1")
+. (Join-Path $PSScriptRoot "common.ps1")
 $GamepadRoot = Join-Path $ProjectRoot "control_panel\gamepad_control_panel"
 $PythonClientRoot = Join-Path $ProjectRoot "reference_clients\python"
 

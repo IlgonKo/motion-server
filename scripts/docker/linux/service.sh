@@ -1,11 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-PROJECT_ROOT="$(cd "${SCRIPT_DIR}/../.." && pwd)"
-COMPOSE_FILE="${PROJECT_ROOT}/docker/motion_server/compose.yaml"
-ENV_FILE="${PROJECT_ROOT}/.env"
-source "${PROJECT_ROOT}/scripts/env.sh"
+source "$(dirname "${BASH_SOURCE[0]}")/common.sh"
 SERVICE_NAME="motion-server.service"
 SERVICE_FILE="/etc/systemd/system/${SERVICE_NAME}"
 ACTION="${1:-install}"
@@ -13,7 +9,7 @@ ACTION="${1:-install}"
 require_root() {
   if [[ "$(id -u)" -ne 0 ]]; then
     echo "Run with sudo:"
-    echo "  sudo bash scripts/host/service.sh ${ACTION}"
+    echo "  sudo bash scripts/docker/linux/service.sh ${ACTION}"
     exit 1
   fi
 }
@@ -42,8 +38,8 @@ Type=oneshot
 RemainAfterExit=yes
 WorkingDirectory=${PROJECT_ROOT}
 ExecStartPre=-/usr/bin/docker rm -f motion-server
-ExecStart=/usr/bin/bash -lc 'source ${PROJECT_ROOT}/scripts/env.sh; exec /usr/bin/docker compose -f ${COMPOSE_FILE} --env-file "\$(prepare_compose_env_file ${PROJECT_ROOT})" up -d motion_server'
-ExecStop=/usr/bin/bash -lc 'source ${PROJECT_ROOT}/scripts/env.sh; exec /usr/bin/docker compose -f ${COMPOSE_FILE} --env-file "\$(prepare_compose_env_file ${PROJECT_ROOT})" down'
+ExecStart=/usr/bin/bash -lc 'source ${PROJECT_ROOT}/scripts/docker/linux/common.sh; exec /usr/bin/docker compose -f ${COMPOSE_FILE} --env-file "\$(prepare_compose_env_file ${PROJECT_ROOT})" up -d motion_server'
+ExecStop=/usr/bin/bash -lc 'source ${PROJECT_ROOT}/scripts/docker/linux/common.sh; exec /usr/bin/docker compose -f ${COMPOSE_FILE} --env-file "\$(prepare_compose_env_file ${PROJECT_ROOT})" down'
 TimeoutStartSec=0
 
 [Install]
@@ -97,7 +93,7 @@ case "${ACTION}" in
     journalctl -xeu "${SERVICE_NAME}" --no-pager
     ;;
   *)
-    echo "Usage: bash scripts/host/service.sh {install|uninstall|restart|stop|status|logs}"
+    echo "Usage: bash scripts/docker/linux/service.sh {install|uninstall|restart|stop|status|logs}"
     exit 2
     ;;
 esac

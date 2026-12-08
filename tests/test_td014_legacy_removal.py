@@ -34,7 +34,7 @@ class Td014LegacyRemovalTest(unittest.TestCase):
             PROJECT_ROOT / ".env.example",
             PROJECT_ROOT / "README.md",
             PROJECT_ROOT / "motion_server" / "start_server.sh",
-            PROJECT_ROOT / "scripts" / "host" / "start.sh",
+            PROJECT_ROOT / "scripts" / "docker" / "linux" / "start.sh",
         ))
 
         violations = []

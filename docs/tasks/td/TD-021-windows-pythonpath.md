@@ -14,7 +14,7 @@ Write-Host "PYTHONPATH=$env:PYTHONPATH"
 
 ## 관련 위치
 
-- `scripts/windows/motion_server.ps1`
+- `scripts/windows/start.ps1`
 - `scripts/windows/axis_panel.ps1`
 - `scripts/windows/io_panel.ps1`
 

@@ -14,7 +14,7 @@
 - `README.md`
 - `motion_server/config.py`
 - `motion_server/server.py`
-- `scripts/host/*`
+- `scripts/docker/linux/*`
 - `scripts/windows/*`
 - packaging 문서와 설정
 

@@ -4,6 +4,24 @@
 날짜는 기본적으로 Git commit 날짜를 기준으로 정리했고, 아직 commit되지 않은 작업은 현재 작업일 기준으로 별도 기록한다.
 미완료 기능과 기술 부채는 [Remaining Tasks](remaining_tasks.md)에서 별도로 관리한다.
 
+## 2026-12-08
+
+### DT Demo 기준 실행 스크립트 구조·이름 통일
+
+- 기존 `scripts/host/start.sh --build`의 리빌드 기능을 확인했다. Linux Docker를
+  `scripts/docker/linux`로 이동하고 `rebuild.sh`를 별도로 제공했다.
+- Windows Docker Mock용 `scripts/docker/windows`와 TCP port publish Compose override를 추가했다.
+  `pysoem` 설정은 시작 전에 거부하고 Windows native/Linux Docker 사용을 안내한다.
+- native Windows `motion_server.ps1/env.ps1`을 `start.ps1/common.ps1`로,
+  CPU isolation 도구를 `scripts/linux`로 이동했다. Panel·systemd·문서·테스트 참조도 수정했다.
+- 리빌드는 image build 성공 후 container를 교체한다. 운영 설정을 복제하거나 수정하지 않는다.
+  소스 bind mount 구조에서는 코드 변경에 container 재생성만으로 반영됨을 안내했다.
+- 검증: Linux/Windows launcher 각각 8개, 관련 기존 회귀 11개 총 27개 통과(플랫폼별 제외 5개).
+  Bash/PowerShell 구문 검사와 실제 Docker Compose 병합 검증을 수행했다.
+  Windows Docker 실제 Mock container 기동·이미지 빌드는 이번에 수행하지 않았다.
+- 운영 서버 재시작·서비스 설치·Node-RED 실행·커밋·푸쉬는 수행하지 않았다.
+  Windows 로컬 checkout에는 검증 복사본만 두었으며 구현 원본은 DT-Demo Linux checkout이다.
+
 ## 2026-12-07
 
 ### TD-051 사용자 수동 인수 완료 및 종료

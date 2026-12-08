@@ -71,14 +71,30 @@ cp device/cpx_ap_i_ec/.env.example device/cpx_ap_i_ec/.env
 각 파일에서 backend, BUS, NIC, port, CPUSET과 가상 CMMT preset을 설정한 뒤 실행한다.
 
 ```bash
-bash scripts/host/start.sh --build
+bash scripts/docker/linux/rebuild.sh
 docker logs --tail 100 motion-server
 ```
 
-호스트 service를 설치하려면 `sudo bash scripts/host/service.sh install`을 사용한다.
+호스트 service를 설치하려면 `sudo bash scripts/docker/linux/service.sh install`을 사용한다.
 이 service는 Docker 컨테이너를 관리하는 wrapper이며 별도의 native Motion Server를 실행하는 것이 아니다.
-수동 container와 service를 중복 운용하지 않는다. 변경 후 재기동·제거 절차는 `scripts/host/service.sh`를 따른다.
+수동 container와 service를 중복 운용하지 않는다. 변경 후 재기동·제거 절차는 `scripts/docker/linux/service.sh`를 따른다.
 Linux NIC에 접근하는 실제 Docker 시험은 별도 장비 환경에서 수행한다.
+
+### Windows Docker Mock 시험
+
+Windows Docker는 Linux container의 Mock 시험용이다. 실제 NIC의 EtherCAT은 Windows 직접 실행
+`scripts/windows/start.ps1` 또는 Linux Docker를 사용한다. Docker Compose와 host Python을 준비하고
+루트 `.env`에서 `MOTION_SERVER_BACKEND=mock`, BUS 및 CMMT Non-PDO 구성을 설정한다.
+
+```powershell
+.\scripts\docker\windows\rebuild.ps1
+.\scripts\docker\windows\start.ps1
+.\scripts\docker\windows\stop.ps1
+```
+
+Windows Docker는 TCP 포트를 게시하며 host networking/privileged와 CPU 고정을 사용하지 않는다.
+기존 Windows 서버와 포트가 겹치면 `.env`의 `MOTION_SERVER_PORT`를 변경한다.
+자세한 폴더·명칭·사용법은 [스크립트 안내](../scripts/README.md)를 참조한다.
 
 ## ESI와 IODD
 
