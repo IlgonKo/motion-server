@@ -953,17 +953,20 @@ Tech Debt 상태 값은 `open`, `in_progress`, `complete`를 사용한다.
   - DO 및 Virtual Input Simulation 회귀와 사용 문서 갱신이 완료된다.
 - 상세: [TD-045 기술 명세](tasks/td/TD-045-io-panel-analog-output.md)
 
-### TD-046 PP/PV·Homing·모드 변경의 정지 상태 접수 제한
+### TD-046 운전 중 명령 접수 제한 및 Jog 비동기 상태 전이
 
 - 상태: `open`
 - 우선순위: 높음
-- 요약: 신규 PP/PV·Homing·모드 변경은 정지 시에만 접수하고 운전 중 요청은 변경 없이 거부한다.
+- 진행: 2026-12-08 Jog 비동기 전이·공통 3사이클 정지 판정 및 실장비 Jog 검증 완료. PP/PV·Homing·명시적 모드 변경 접수 제한의 구현·검증은 남아 있다.
+- 관련 작업: TD-037, TD-038, TD-051 / DEC-050, DEC-051, DEC-052
+- 요약: 운전 중 신규 모션·모드 변경의 접수를 제한하고 Jog 진입·정지·복원 대기로 TCP/Heartbeat 처리가 막히지 않도록 한다.
 - 완료 조건:
-  - 운전 중 제한 대상 요청과 move_vel(0)을 Fail로 반환하며 기존 출력·설정값을 보존한다.
-  - 다축 대상 전체를 사전 검사하고 feedback 지연 구간의 연속 명령을 검증한다.
-  - Jog 모드 전환은 정지 시에만 허용하고 이미 Jog 모드에서의 동작 갱신은 허용한다.
-  - Stop·Disable·Jog 정지 요청을 유지하며 CSP 변경은 제외한다.
-  - API 문서와 정지/운전/복구 경계 회귀 검증이 완료된다.
+  - 운전 중 제한 대상 요청과 move_vel(0)을 변경 없이 거부하고 다축 사전 검사·Feedback 지연 경계를 검증한다.
+  - Jog 모드 전환은 정지 조건을 따르고 이미 Jog 모드의 방향/속도 갱신은 허용한다.
+  - Jog를 축별 비동기 상태로 진행하여 두 축 정지 중에도 PDO/TCP/Heartbeat/Feedback과 제어권을 유지한다.
+  - 빠른 해제로 미실행 Start를 취소하고, Stop/복원 중 Start를 보관하지 않으며 완료 후 재누름만 접수한다.
+  - 종료 사유·지연 기록 및 정상/timeout/중복/재입력/Fault/취소·복구 검증이 완료된다.
+  - 기존 Stop·Disable·실제 연결 단절 대응과 CSP 범위를 보존하고 API 문서 및 실장비 확인 결과를 기록한다.
 - 상세: [TD-046 기술 명세](tasks/td/TD-046-motion-command-standstill-admission.md)
 
 ### TD-047 최초 기동·재연결의 축 준비 전이 및 명시적 Enable/Fault Reset

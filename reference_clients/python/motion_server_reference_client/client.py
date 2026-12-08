@@ -111,7 +111,10 @@ class MotionServerClient:
     def wait_connected(self, timeout: float | None = None) -> bool:
         return self._connected_event.wait(timeout)
 
-    def request(self, message: Mapping, *, timeout: float | None = None) -> dict:
+    def request(self, message: Mapping, *, timeout: float | None = None,
+                sent_event: threading.Event | None = None) -> dict:
+        # Optional notification after ordered socket transmission, before waiting
+        # for the response. A held-button UI can send Stop while Start is pending.
         request = validated_request(message)
         timeout_value = self.request_timeout if timeout is None else positive_number(
             timeout,
@@ -137,6 +140,8 @@ class MotionServerClient:
         try:
             with self._send_lock:
                 sock.sendall(payload)
+                if sent_event is not None:
+                    sent_event.set()
         except OSError as exc:
             error = ConnectionLostError(f"Motion Server connection lost: {exc}")
             self._disconnect(error)

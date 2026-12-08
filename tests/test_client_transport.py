@@ -1,12 +1,13 @@
 import unittest
 import json
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from motion_server.api.encoder import (
     MAX_CLIENT_OUTPUT_BUFFER_BYTES,
     send_client_message,
 )
 from motion_server.app.client_transport import (
+    close_client,
     flush_client_output,
     handle_heartbeat_ack,
     heartbeat_timed_out,
@@ -46,6 +47,43 @@ class _LineSocket:
 
 
 class ClientTransportTests(unittest.TestCase):
+    def test_close_records_distinct_reason_before_cleanup(self):
+        for reason in ("peer_eof", "heartbeat_ack_timeout", "send_error", "receive_error"):
+            client = dict(id=1, conn=Mock(), addr=("127.0.0.1", 1234),
+                          output_buffer=bytearray(b"pending"),
+                          close_reason=reason, heartbeat_deadline=9.9,
+                          last_heartbeat_ack_at=9.8, last_service_gap_ms=215.5)
+            logger = Mock()
+            runtime = Mock(logger=logger)
+            with patch("motion_server.app.client_transport.time.monotonic", return_value=10):
+                close_client(client, runtime, {"command_authority_owner": None})
+            evidence = json.loads(logger.status.call_args_list[0].args[0].split(": ", 1)[1])
+            self.assertEqual(evidence["reason"], reason)
+            self.assertEqual(evidence["ack_overdue_ms"], 100)
+            self.assertEqual(evidence["last_ack_age_ms"], 200)
+            self.assertEqual(evidence["buffered_bytes"], 7)
+            self.assertEqual(evidence["service_gap_ms"], 215.5)
+            client["conn"].close.assert_called_once()
+
+    @patch("motion_server.app.client_transport.select.select")
+    def test_eof_does_not_poll_pending_start(self, select_mock):
+        connection = _LineSocket(b"")
+        select_mock.return_value = ([connection], [], [])
+        client = {"id": 1, "conn": connection, "buffer": ""}
+        with patch("motion_server.app.client_transport.process_pending_responses") as poll:
+            self.assertFalse(service_client(client, None, {}, Mock()))
+        self.assertEqual(client["close_reason"], "peer_eof")
+        poll.assert_not_called()
+
+    def test_send_error_records_phase_and_retains_buffer(self):
+        connection = Mock()
+        connection.send.side_effect = ConnectionResetError("reset")
+        client = {"conn": connection, "output_buffer": bytearray(b"abc")}
+        with self.assertRaises(ConnectionResetError):
+            flush_client_output(client)
+        self.assertEqual(client["close_reason"], "send_error")
+        self.assertEqual(client["output_buffer"], b"abc")
+
     def test_heartbeat_challenge_ack_and_next_sequence(self):
         client = {"conn": _BufferedSendSocket(), "output_buffer": bytearray()}
         initialize_client_heartbeat(client, now=10.0)

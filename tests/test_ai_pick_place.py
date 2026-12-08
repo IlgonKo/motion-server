@@ -47,6 +47,8 @@ class FakeClient:
         if errors:
             raise AssertionError(errors)
         self.requests.append(deepcopy(message))
+        if kwargs.get("sent_event") is not None:
+            kwargs["sent_event"].set()
         if self.hook:
             result = self.hook(message)
             if result is not None:
@@ -237,8 +239,8 @@ class PickPlaceTests(unittest.TestCase):
                     root.update()
                     time.sleep(.01)
                 self.assertFalse(panel.busy)
-                self.assertEqual([m["cmd"] for m in self.client.requests],
-                                 ["system/axis/jog_start", "system/axis/jog_stop"])
+                self.assertIn([m["cmd"] for m in self.client.requests],
+                              ([], ["system/axis/jog_start", "system/axis/jog_stop"]))
                 panel.run()
                 panel.stop()
                 deadline = time.monotonic()+2

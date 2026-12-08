@@ -1,6 +1,9 @@
+import time
+
 from motion_server.diagnostic import DiagnosticManager
 from motion_server.app.axis_parameters import AxisParameterRuntimeCache
 from motion_server.app.runtime_parameters import RuntimeParameterCache
+from motion_server.app.standstill import StandstillFeedback
 
 
 class AxisRuntime:
@@ -15,6 +18,18 @@ class AxisRuntime:
         expert_mode=False,
     ):
         self.parameter_store = None
+        # Internal evidence for non-blocking command transitions: prepared bytes
+        # may predate a request when absolute-shift scheduling is enabled.
+        self.pdo_tx_cycle = 0
+        self.pdo_feedback_cycle = 0
+        self.pdo_feedback_valid = False
+        self.pdo_feedback_time = 0.0
+        self.pdo_transmit_time = 0.0
+        self.pdo_feedback_commands = ()
+        self._prepared_axis_commands = ()
+        self.pdo_sent_commands = ()
+        self._pdo_prepared = False
+        self.standstill = StandstillFeedback(motion_controller.axis_count)
         self.device_manager = device_manager
         self.motion_controller = motion_controller
         self.diagnostic_manager = diagnostic_manager or DiagnosticManager()
@@ -98,6 +113,8 @@ class AxisRuntime:
         raise AttributeError(name)
 
     def connect(self, target_state=None, timeout_s=None):
+        self._invalidate_pdo_feedback()
+        self._pdo_prepared = False
         self.device_manager.connect(
             target_state=target_state,
             timeout_s=timeout_s,
@@ -107,6 +124,8 @@ class AxisRuntime:
         self.device_manager.enter_operational(timeout_s=timeout_s)
 
     def close(self):
+        self._invalidate_pdo_feedback()
+        self._pdo_prepared = False
         self.device_manager.close()
 
     def expected_wkc(self):
@@ -131,12 +150,45 @@ class AxisRuntime:
         )
         self.device_manager.axes.apply_commands(commands)
         self.device_manager.prepare_processdata()
+        self._prepared_axis_commands = tuple(
+            (int(axis.rxpdo.mode_of_operation), int(axis.rxpdo.controlword))
+            for axis in self.slaves
+        )
+        self._pdo_prepared = True
+
+    @property
+    def pdo_command_boundary(self):
+        """Last cycle that may use output prepared before a new command."""
+        return self.pdo_tx_cycle + int(self._pdo_prepared)
 
     def send_processdata(self):
         self.device_manager.send_processdata()
+        self._pdo_prepared = False
+        self.pdo_tx_cycle += 1
+        self.pdo_transmit_time = time.monotonic()
+        self.pdo_sent_commands = self._prepared_axis_commands
+
+    def _invalidate_pdo_feedback(self):
+        self.pdo_feedback_valid = False
+        self.standstill.invalidate(self.pdo_tx_cycle)
 
     def receive_processdata(self):
-        return self.device_manager.receive_processdata()
+        try:
+            result = self.device_manager.receive_processdata()
+            valid = result > 0 and result >= self.expected_wkc()
+        except Exception:
+            self._invalidate_pdo_feedback()
+            raise
+
+        if valid:
+            self.pdo_feedback_valid = True
+            self.pdo_feedback_cycle = self.pdo_tx_cycle
+            self.pdo_feedback_time = time.monotonic()
+            self.pdo_feedback_commands = self.pdo_sent_commands
+            self.standstill.observe(self.pdo_feedback_cycle, self.slaves, self.pdo_feedback_commands)
+        else:
+            self._invalidate_pdo_feedback()
+        return result
 
     def set_target_positions(self, target_positions):
         self.motion_controller.set_target_positions(target_positions)

@@ -4,6 +4,8 @@ from unittest.mock import Mock, patch
 
 from device.cmmt.profile import CMMTASDeviceProfile
 from motion_server.control.axis_operations import hold_faulted_axes
+from motion_server.app.standstill import StandstillFeedback
+from motion_server.failure import InvalidStateException
 from motion_server.control.csp_trajectory_generator import CspTrajectoryGenerator
 from motion_server.handlers.command.homing import update_homing_state
 from motion_server.handlers.command.jog import stop_jog
@@ -133,8 +135,16 @@ class DriveFaultResponseTest(unittest.TestCase):
         runtime, state, _ = self.make_runtime("jog")
         state["jog_previous_modes"][0] = "pv"
         hold_faulted_axes(runtime, state)
-        with patch("motion_server.handlers.command.jog.exchange"):
-            stop_jog({"cmd": "system/axis/jog_stop", "axis": 0}, runtime, state, None)
+        runtime.standstill = StandstillFeedback(len(runtime.slaves))
+        message = {"cmd": "system/axis/jog_stop", "axis": 0}
+        with self.assertRaises(InvalidStateException):
+            stop_jog(message, runtime, state, None)
+        runtime.slaves[0].txpdo.mode_of_operation_display = 3
+        output = tuple((slave.rxpdo.mode_of_operation, slave.rxpdo.controlword)
+                       for slave in runtime.slaves)
+        for cycle in range(1, 4):
+            runtime.standstill.observe(cycle, runtime.slaves, output)
+        self.assertEqual(stop_jog(message, runtime, state, None), {})
         self.assertEqual(state["motion_modes"][0], "pv")
         self.assertEqual(runtime.slaves[0].rxpdo.controlword, 7)
         self.assertEqual(runtime.sdo.mock_calls, [])

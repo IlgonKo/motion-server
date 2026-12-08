@@ -40,6 +40,8 @@ def hold_faulted_axes(runtime, state):
 
 
 def _cancel_faulted_axis(runtime, state, axis_index):
+    from motion_server.handlers.command.jog import cancel_jog_transition
+    cancel_jog_transition(runtime, state, axis_index, "axis_fault")
     slave = runtime.slaves[axis_index]
     # Remove motion/start/reset bits and Enable Operation before changing mode.
     slave.rxpdo.controlword = 0x0007

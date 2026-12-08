@@ -506,7 +506,7 @@
           "$ref": "https://motion-server.local/schema/axis.json#/$defs/system_axis_jog_start_response"
         }
       },
-      "description": "Request for system/axis/jog_start. API success acknowledges handler execution, not physical motion completion."
+      "description": "Request for system/axis/jog_start. Entry from another mode requires three consecutive valid stationary PDO cycles. Success confirms Jog mode and transmission of the run command. Stop can cancel a pending Start. A Start during stop/restoration is rejected."
     },
     "system_axis_jog_stop": {
       "type": "object",
@@ -537,7 +537,7 @@
           "$ref": "https://motion-server.local/schema/axis.json#/$defs/system_axis_jog_stop_response"
         }
       },
-      "description": "Request for system/axis/jog_stop. API success acknowledges handler execution, not physical motion completion."
+      "description": "Request for system/axis/jog_stop. The server sends Stop promptly and confirms three consecutive valid stationary PDO cycles before restoring the previous mode. Success confirms both the restored mode and three stationary cycles in that mode. Duplicate Stop requests share the pending operation."
     },
     "system_axis_profile": {
       "type": "object",

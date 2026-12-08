@@ -4,6 +4,7 @@ from types import SimpleNamespace
 
 from motion_server.api.deferred import DeferredResponse
 from motion_server.app.client_transport import close_client
+from motion_server.app.standstill import StandstillFeedback
 from motion_server.diagnostic import DiagnosticManager
 from motion_server.failure import PartialFailure
 from motion_server.app.authority_release import (
@@ -24,13 +25,24 @@ class Runtime:
     def __init__(self, statuswords):
         self.slaves = [
             SimpleNamespace(
-                txpdo=SimpleNamespace(statusword=value, actual_position=float(index + 1)),
+                txpdo=SimpleNamespace(statusword=value, actual_position=float(index + 1),
+                                      mode_of_operation_display=3),
                 rxpdo=SimpleNamespace(controlword=0x000F, target_velocity=100),
             )
             for index, value in enumerate(statuswords)
         ]
         self.logger = SimpleNamespace(status=lambda _message: None)
         self.velocity_commands = {}
+        self.pdo_command_boundary = 0
+        self.standstill = StandstillFeedback(len(self.slaves))
+
+    def frame(self, *, valid=True):
+        self.pdo_command_boundary += 1
+        if valid:
+            commands = tuple((3, slave.rxpdo.controlword) for slave in self.slaves)
+            self.standstill.observe(self.pdo_command_boundary, self.slaves, commands)
+        else:
+            self.standstill.invalidate(self.pdo_command_boundary)
 
     def hold_axes(self, positions, axes):
         held = list(positions)
@@ -91,7 +103,18 @@ class AuthorityReleaseShutdownTest(unittest.TestCase):
         self.assertEqual(runtime.velocity_commands, {0: 0.0, 1: 0.0})
         self.assertFalse(process_pending_authority_release(runtime, active_state))
 
+        for _ in range(3):
+            runtime.frame()
+        self.assertFalse(process_pending_authority_release(runtime, active_state))
         runtime.slaves[0].txpdo.statusword = 0x0027
+        for _ in range(2):
+            runtime.frame()
+            self.assertFalse(process_pending_authority_release(runtime, active_state))
+        runtime.frame(valid=False)
+        for _ in range(2):
+            runtime.frame()
+            self.assertFalse(process_pending_authority_release(runtime, active_state))
+        runtime.frame()
         self.assertTrue(process_pending_authority_release(runtime, active_state))
 
         response = buffered_response(active_client)
@@ -99,6 +122,21 @@ class AuthorityReleaseShutdownTest(unittest.TestCase):
         self.assertEqual(response["request_id"], "release-1")
         self.assertEqual(response["data"]["release_mode"], "controlled_stop")
         self.assertIsNone(active_state["command_authority_owner"])
+
+    def test_release_does_not_reuse_confirmed_standstill_from_before_stop(self):
+        runtime = Runtime([0x0027, 0x0027])
+        active_state = state()
+        for _ in range(3):
+            runtime.frame()
+        begin_authority_release(
+            {"cmd": "system/authority/release"}, client(), active_state, runtime,
+        )
+        self.assertFalse(process_pending_authority_release(runtime, active_state))
+        for _ in range(2):
+            runtime.frame()
+            self.assertFalse(process_pending_authority_release(runtime, active_state))
+        runtime.frame()
+        self.assertTrue(process_pending_authority_release(runtime, active_state))
 
     def test_release_timeout_disables_all_axes_then_releases(self):
         runtime = Runtime([0x0127, 0x0127])

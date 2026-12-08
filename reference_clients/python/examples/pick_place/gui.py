@@ -9,6 +9,7 @@ import tkinter as tk
 from tkinter import ttk
 
 from motion_server_reference_client import MotionServerClient
+from .jog import run_held_jog
 from .program import Cancelled, Feedback, Sequence, capture, load_json, number, save_points, success
 
 
@@ -243,18 +244,8 @@ class Panel:
         self.jogging = True
         def operation():
             guard = Sequence(self.client, self.feedback, self.config, {}, self.report, manual=True)
-            guard.checkpoint()
-            try:
-                success(self.client.request({"cmd": "system/axis/jog_start", "axis": axis, "direction": direction, "speed": speed}))
-                guard.state = "running"
-                guard.monitor_after = self.feedback.snapshot()[0]
-                while not self.jog_release.wait(0.02):
-                    guard.checkpoint()
-            finally:
-                guard.checkpoint(cleanup=True)
-                success(self.client.request({"cmd": "system/axis/jog_stop", "axis": axis}))
-                guard.wait(lambda f: not f["statuswords"][axis] & 256, self.feedback.snapshot()[0],
-                           self.config["stage_timeout"], cleanup=True)
+            run_held_jog(self.client, axis, direction, speed, self.jog_release,
+                         guard.checkpoint, self.report)
         self.submit(operation)
 
     def move_point(self):

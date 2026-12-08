@@ -42,6 +42,8 @@ def mark_bus_disconnected(state, exception):
     runtime = session.runtime
     if runtime is None:
         raise RuntimeError("Operational Bus disconnect requires a runtime")
+    from motion_server.handlers.command.jog import cancel_all_jog_transitions
+    cancel_all_jog_transitions(runtime, state, "bus_disconnected")
     try:
         runtime.close()
     except Exception:
@@ -75,6 +77,8 @@ def reconnect_runtime(runtime, state):
     if state.get("recovery_in_progress"):
         raise CommunicationException("bus_reconnect_in_progress")
 
+    from motion_server.handlers.command.jog import cancel_all_jog_transitions
+    cancel_all_jog_transitions(runtime, state, "bus_recovery")
     _cancel_pending_homing(state)
     state["recovery_in_progress"] = "bus_reconnect"
     timeout = float(state["bus_reconnect_timeout"])
@@ -165,6 +169,8 @@ def restart_axis_runtime(runtime, state, axis_index):
     timeout = float(state["axis_restart_timeout"])
     deadline = time.monotonic() + timeout
     manager = session.diagnostic_manager
+    from motion_server.handlers.command.jog import cancel_all_jog_transitions
+    cancel_all_jog_transitions(runtime, state, "bus_recovery")
     _cancel_pending_homing(state)
     state["recovery_in_progress"] = "axis_restart"
     session.set_runtime_state(ServerRuntimeState.FAULT)

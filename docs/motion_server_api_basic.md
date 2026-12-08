@@ -499,7 +499,18 @@ Jog:
 
 운전 중 Jog 진입과 Jog Stop 후 이전 모드 복원은 RxPDO의 `mode_of_operation`(0x6060:00)을
 변경하여 전달하며, 해당 OD에 SDO를 중복 쓰지 않는다. 모드별 필수 PDO 필드가 없으면 거부한다.
-기존 PDO 교환 및 Jog 제어워드 처리는 유지하며, API Success가 실제 정지 완료를 의미하지는 않는다.
+진입·정지·복원은 정상 cyclic 안의 상태 전이로 진행하여 TCP/Heartbeat 처리를 막지 않는다.
+다른 모드에서 Jog로 들어가려면 유효한 PDO에서 `bMoving=0`이 연속 3사이클 확인돼야 한다.
+`jog_start` Success는 0x6061로 Jog 모드를 확인하고 운전 지령을 전송한 결과이며 목표 속도 도달을 뜻하지 않는다.
+`jog_stop`은 정지 지령을 보낸 뒤 3사이클 연속 정지를 확인하고 이전 모드를 요청한다.
+이전 모드와 그 모드에서의 3사이클 연속 정지가 모두 확인되면 Success를 반환한다.
+Jog 모드 진입 확인은 100 ms, 이전 모드 복원 확인은 250 ms까지 기다린다.
+정지 중 감속 진행이 100 ms 이상 확인되지 않아도 `TIMEOUT` Fail이다.
+시간 초과 시 정지 지령은 유지하며 자동 Disable/Enable/Fault Reset은 하지 않는다.
+
+Start 준비 중 Stop은 미실행 Start를 취소한다. Stop/복원 중 Start와 진입 준비 중 추가 Start는
+`OPERATION_CONFLICT` Fail이며 보관·자동 재실행하지 않는다. 완료 후 버튼을 다시 눌러야 한다.
+중복 Stop은 기존 절차의 결과를 공유한다. client는 Start 응답 대기와 무관하게 버튼 해제 시 Stop을 보내야 한다.
 
 Profile:
 

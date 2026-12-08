@@ -71,7 +71,6 @@ def require_single_axis(command):
                 f"{public_command} requires axis and does not accept axes."
             )
         return command(message, runtime, state, client)
-
     return wrapper
 
 
@@ -83,7 +82,6 @@ def require_axes(command):
                 f"{public_command} requires axes and does not accept axis."
             )
         return command(message, runtime, state, client)
-
     return wrapper
 
 
@@ -167,4 +165,26 @@ def handle_command(command_name, message, runtime, state, client):
     if command is None:
         from motion_server.failure import UnknownCommandException
         raise UnknownCommandException(command_name)
+    # Jog preparation owns its output until completed or explicitly stopped.
+    # This does not impose TD-046's separate PP/PV admission changes.
+    from motion_server.api import selected_axes
+    from motion_server.failure import OperationConflictException
+    from motion_server.handlers.command.jog import (
+        cancel_all_jog_transitions, cancel_jog_transition,
+    )
+    pending = state.get("_jog_transitions", {})
+    if pending:
+        if command_name in {"system/server/restart", "system/bus/reconnect"}:
+            cancel_all_jog_transitions(runtime, state, "session_recovery")
+        elif command_name.rsplit("/", 1)[-1] in {
+            "enable", "home", "mode", "move_abs", "move_rel", "move_vel", "trajectory",
+        }:
+            axes = selected_axes(message, runtime, command_name)
+            if any(axis in pending for axis in axes):
+                raise OperationConflictException(command_name, "jog_transition")
+        elif command_name.rsplit("/", 1)[-1] in {"manualCW", "fault_reset", "restart"} and (
+            command_name.startswith("system/axis/") or command_name.startswith("system/axes/")
+        ):
+            for axis in selected_axes(message, runtime, command_name):
+                cancel_jog_transition(runtime, state, axis, command_name)
     return command(message, runtime, state, client)

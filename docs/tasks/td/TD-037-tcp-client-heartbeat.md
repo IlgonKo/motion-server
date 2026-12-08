@@ -133,3 +133,10 @@ client를 일괄 전환한다.
   필수 Heartbeat 계약으로 전환했다.
 - 기본 50 ms/200 ms 설정, strict `uint32` ACK, overflow, stale ACK 무시, client-side timeout과 pending
   request 실패를 구현했다. Node-RED 자동 시험은 저장소 지침에 따라 실행하지 않았다.
+
+## Jog 처리 지연 관련 후속 작업 — 2026-12-08
+
+- Sync Jog Stop의 동기 PDO 교환 중 TCP/Heartbeat 처리가 지연되는 문제와 종료 사유·지연 로그 보완은
+  [TD-046](TD-046-motion-command-standstill-admission.md)에 통합한다.
+- 본 TD의 완료 상태와 기본 50 ms / 200 ms 계약, owner/non-owner 연결 종료 대응은 유지한다.
+  이번 사건의 최초 종료 주체는 추가 기록 없이는 확정하지 않는다.

@@ -39,6 +39,8 @@ def request_axis_halt(runtime, axis_index):
 
 
 def stop_axis_motion(runtime, state, axis_index):
+    from motion_server.handlers.command.jog import cancel_jog_transition
+    cancel_jog_transition(runtime, state, axis_index, "axis_stop")
     try:
         hold_axis_at_actual_position(runtime, state, axis_index)
         runtime.sync_trajectory_to_actual_position(axis_index)
@@ -343,6 +345,8 @@ def disable(message, runtime, state, client):
         finish_homing(runtime, state, "stopped", "Homing stopped by axis/disable.")
 
     def disable_axis(axis_index):
+        from motion_server.handlers.command.jog import cancel_jog_transition
+        cancel_jog_transition(runtime, state, axis_index, "axis_disabled")
         hold_axis_at_actual_position(runtime, state, axis_index)
         set_axis_controlword(runtime, axis_index, 0x0007)
 

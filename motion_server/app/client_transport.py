@@ -19,6 +19,9 @@ UINT32_MODULUS = 1 << 32
 
 def initialize_client_heartbeat(client, *, now=None):
     current_time = time.monotonic() if now is None else float(now)
+    client["connection_token"] = time.monotonic_ns()
+    client["last_service_at"] = current_time
+    client["last_service_gap_ms"] = 0.0
     client["heartbeat_sequence"] = 0
     client["heartbeat_outstanding"] = False
     client["heartbeat_deadline"] = None
@@ -44,6 +47,7 @@ def send_heartbeat_if_due(
             "sequence": int(client.get("heartbeat_sequence", 0)),
         },
     )
+    client["heartbeat_enqueued_at"] = current_time
     client["heartbeat_outstanding"] = True
     client["heartbeat_period"] = float(period)
     client["heartbeat_deadline"] = current_time + float(timeout)
@@ -72,6 +76,7 @@ def handle_heartbeat_ack(client, message, *, now=None):
         and sequence == expected
     ):
         current_time = time.monotonic() if now is None else float(now)
+        client["last_heartbeat_ack_at"] = current_time
         client["heartbeat_sequence"] = sequence
         client["heartbeat_outstanding"] = False
         client["heartbeat_deadline"] = None
@@ -82,35 +87,54 @@ def handle_heartbeat_ack(client, message, *, now=None):
 
 
 def service_client(client, runtime, state, dispatch_message):
-    process_pending_responses(client, runtime)
+    now = time.monotonic()
+    gap = now - client.get("last_service_at", now)
+    client["last_service_gap_ms"] = gap * 1000
+    client["last_service_at"] = now
     conn = client["conn"]
-    readable, _, _ = select.select([conn], [], [], 0.0)
-    if not readable:
-        return True
-
     try:
-        chunk = conn.recv(4096)
-    except BlockingIOError:
-        return True
-    if not chunk:
-        return False
-
-    client["buffer"] += chunk.decode("utf-8")
+        readable, _, _ = select.select([conn], [], [], 0.0)
+        if readable:
+            try:
+                chunk = conn.recv(4096)
+            except BlockingIOError:
+                chunk = None
+            if chunk == b"":
+                client["close_reason"] = "peer_eof"
+                return False
+            if chunk:
+                client["buffer"] += chunk.decode("utf-8")
+    except OSError as error:
+        client["close_reason"] = "receive_error"
+        client["socket_error"] = str(error)
+        raise
     while "\n" in client["buffer"]:
         line, client["buffer"] = client["buffer"].split("\n", 1)
-        if line.strip():
-            try:
-                message = json.loads(line)
-            except json.JSONDecodeError:
-                _send_invalid_request(client, "malformed_json")
-                continue
-            if not isinstance(message, Mapping):
-                _send_invalid_request(client, "request must be a JSON object")
-                continue
-            if handle_heartbeat_ack(client, message):
-                continue
+        if not line.strip():
+            continue
+        try:
+            message = json.loads(line)
+        except json.JSONDecodeError:
+            _send_invalid_request(client, "malformed_json")
+            continue
+        if not isinstance(message, Mapping):
+            _send_invalid_request(client, "request must be a JSON object")
+            continue
+        if handle_heartbeat_ack(client, message):
+            continue
+        started = time.monotonic()
+        client["last_request"] = {key: message[key] for key in ("cmd", "request_id", "axis", "axes") if key in message}
+        try:
             dispatch_message(message, runtime, state, client)
-
+        finally:
+            duration = (time.monotonic() - started) * 1000
+            client["last_handler_ms"] = duration
+            logger = getattr(runtime, "logger", None)
+            if logger is not None and duration >= 100:
+                logger.status(f"Client handler delayed: id={client['id']} duration_ms={duration:.3f} request={client['last_request']}")
+    # Release/Stop already available on this connection must cancel preparation
+    # before a pending Start can emit its run command.
+    process_pending_responses(client, runtime)
     return True
 
 
@@ -133,10 +157,18 @@ def flush_client_output(client):
         sent = client["conn"].send(output_buffer)
     except BlockingIOError:
         return
+    except OSError as error:
+        client["close_reason"] = "send_error"
+        client["socket_error"] = str(error)
+        raise
 
     if sent == 0:
+        client["close_reason"] = "send_closed"
         raise ConnectionError("client connection closed while sending")
     del output_buffer[:sent]
+    client["last_socket_write_at"] = time.monotonic()
+    if not output_buffer:
+        client["output_drained_at"] = client["last_socket_write_at"]
 
 
 def send_feedback_if_due(client, runtime, state, feedback_period):
@@ -151,7 +183,31 @@ def send_feedback_if_due(client, runtime, state, feedback_period):
     client["last_feedback_time"] = now
 
 
-def close_client(client, runtime, state):
+def close_client(client, runtime, state, *, reason=None):
+    now = time.monotonic()
+    reason = reason or client.get("close_reason", "server_shutdown")
+    logger = getattr(runtime, "logger", None)
+    deadline = client.get("heartbeat_deadline")
+    evidence = {
+        "id": client["id"], "connection": client.get("connection_token"),
+        "peer": client.get("addr"), "reason": reason,
+        "heartbeat_sequence": client.get("heartbeat_sequence"),
+        "heartbeat_outstanding": client.get("heartbeat_outstanding"),
+        "ack_overdue_ms": None if deadline is None else round(max(0, now - deadline) * 1000, 3),
+        "last_ack_age_ms": None if client.get("last_heartbeat_ack_at") is None else round((now - client["last_heartbeat_ack_at"]) * 1000, 3),
+        "heartbeat_enqueued_at": client.get("heartbeat_enqueued_at"),
+        "output_drained_at": client.get("output_drained_at"),
+        "buffered_bytes": len(client.get("output_buffer", b"")),
+        "service_gap_ms": client.get("last_service_gap_ms"),
+        "last_handler_ms": client.get("last_handler_ms"),
+        "last_request": client.get("last_request"),
+        "socket_error": client.get("socket_error"),
+    }
+    message = "Client closing: " + json.dumps(evidence, ensure_ascii=False)
+    if logger is not None:
+        logger.status(message)
+    else:
+        print(message, flush=True)
     for _, deferred, _ in client.pop("pending_responses", []):
         try:
             deferred.cancel()

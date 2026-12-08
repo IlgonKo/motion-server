@@ -44,3 +44,13 @@ without reacquiring authority.
 [Pick & Place](examples/pick_place/README.md) demonstrates direct API composition, shared CLI/Tkinter
 execution and optional Teaching. It is source-only example code, not an additional client API layer.
 Read and adapt its configuration before explicitly running motion; defaults are illustrative, not safe hardware presets.
+
+### Held-button Jog requests
+
+The optional `request(..., sent_event=threading.Event())` notification is set after the request
+has been written to the socket, before waiting for its response. Use a fresh event per request.
+This is a local client notification, not a Motion Server API field.
+
+A held-button UI must send `jog_stop` on release even while `jog_start` is awaiting its response.
+The Pick & Place teaching example uses this notification to preserve Start/Stop wire order.
+There is no automatic retry or queued restart after a rejected Start.

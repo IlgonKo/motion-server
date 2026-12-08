@@ -304,7 +304,7 @@ def run_server_loop(
                     clients.remove(client)
                     continue
                 if heartbeat_timed_out(client):
-                    close_client(client, runtime, state)
+                    close_client(client, runtime, state, reason="heartbeat_ack_timeout")
                     clients.remove(client)
                     continue
                 send_heartbeat_if_due(
@@ -320,6 +320,8 @@ def run_server_loop(
                 )
                 flush_client_output(client)
             except OSError as exc:
+                client.setdefault("close_reason", "socket_error")
+                client.setdefault("socket_error", str(exc))
                 print(
                     f"Client connection error: id={client['id']} error={exc}",
                     flush=True,
@@ -372,7 +374,7 @@ def run_bus_disconnected_loop(
                     clients.remove(client)
                     continue
                 if heartbeat_timed_out(client):
-                    close_client(client, runtime, state)
+                    close_client(client, runtime, state, reason="heartbeat_ack_timeout")
                     clients.remove(client)
                     continue
                 send_heartbeat_if_due(client, heartbeat_period, heartbeat_timeout)
@@ -383,7 +385,9 @@ def run_bus_disconnected_loop(
                     feedback_period,
                 )
                 flush_client_output(client)
-            except OSError:
+            except OSError as exc:
+                client.setdefault("close_reason", "socket_error")
+                client.setdefault("socket_error", str(exc))
                 close_client(client, runtime, state)
                 clients.remove(client)
 
@@ -434,7 +438,7 @@ def run_degraded_server_loop(
                     clients.remove(client)
                     continue
                 if heartbeat_timed_out(client):
-                    close_client(client, None, state)
+                    close_client(client, None, state, reason="heartbeat_ack_timeout")
                     clients.remove(client)
                     continue
                 send_heartbeat_if_due(
@@ -454,6 +458,8 @@ def run_degraded_server_loop(
                 )
                 flush_client_output(client)
             except (ConnectionError, OSError, json.JSONDecodeError) as exc:
+                client.setdefault("close_reason", "socket_error")
+                client.setdefault("socket_error", str(exc))
                 print(
                     f"Client error: id={client['id']} error={exc}",
                     flush=True,

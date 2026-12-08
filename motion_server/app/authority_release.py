@@ -30,7 +30,6 @@ from motion_server.handlers.command.homing import finish_homing
 
 
 AUTHORITY_RELEASE_TIMEOUT_SECONDS = 2.0
-MOVING_STATUSWORD_BIT = 1 << 8
 SERVER_SOURCE = DiagnosticSource(DiagnosticSourceType.SERVER, 0)
 
 
@@ -96,6 +95,7 @@ def begin_authority_release(message, client, state, runtime):
         "context": ResponseContext.from_request(message),
         "started_at": started_at,
         "deadline": started_at + AUTHORITY_RELEASE_TIMEOUT_SECONDS,
+        "after_cycle": runtime.pdo_command_boundary,
     }
     return DeferredResponse()
 
@@ -109,7 +109,7 @@ def process_pending_authority_release(runtime, state, *, now=None):
         state["authority_release"] = None
         return False
 
-    if all_axes_standstill(runtime):
+    if all_axes_standstill(runtime, after_cycle=pending["after_cycle"]):
         state["command_authority_owner"] = None
         state["authority_release"] = None
         response = success_response(pending["context"], release_payload())
@@ -175,10 +175,10 @@ def abort_owner_connection(runtime, state, owner):
     return preparation_failure or result
 
 
-def all_axes_standstill(runtime):
+def all_axes_standstill(runtime, *, after_cycle):
     return all(
-        not (int(slave.txpdo.statusword) & MOVING_STATUSWORD_BIT)
-        for slave in runtime.slaves
+        runtime.standstill.confirmed(axis, after_cycle=after_cycle)
+        for axis in range(len(runtime.slaves))
     )
 
 
