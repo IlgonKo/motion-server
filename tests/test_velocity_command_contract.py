@@ -26,8 +26,8 @@ from device.cmmt.non_pdo_configuration import CMMT_NON_PDO_CONFIGURATIONS
 from motion_server.app.cycle import exchange
 from motion_server.app.startup import create_axis_runtime, refresh_axis_parameter_cache
 from motion_server.control.setpoint_output import command_profile_velocities
-from motion_server.control.motion_admission import update_motion_reservations
-from motion_server.failure import LimitViolationException, OperationConflictException
+from motion_server.control.motion_admission import require_motion_idle, update_motion_reservations
+from motion_server.failure import InvalidStateException, LimitViolationException, OperationConflictException
 from motion_server.handlers.command.axis_state import stop_motion_axes
 
 
@@ -56,22 +56,67 @@ class VelocityCommandContractTest(unittest.TestCase):
         self.assertEqual(runtime.slaves[1].rxpdo.target_velocity, 10000)
         self.assertEqual(state["motion_modes"], ["pv", "pv"])
 
-    def test_running_and_pending_pv_reject_new_commands_including_zero(self):
-        runtime, state = self._runtime_state()
-        command = "system/axis/move_vel"
-        pending = command_profile_velocities(runtime, state, [0], [8], command)
-        with self.assertRaises(OperationConflictException):
-            command_profile_velocities(runtime, state, [0], [0], command)
+    def finish_velocity(self, runtime, pending):
         for _ in range(12):
             exchange(runtime, sleep_after=False)
             if pending.poll() is not None:
-                break
-        else:
-            self.fail("first PV command was not sent")
-        with self.assertRaises(OperationConflictException):
-            command_profile_velocities(runtime, state, [0, 1], [0, 50], "system/axes/move_vel")
+                return
+        self.fail("PV mode and velocity PDO were not confirmed")
+
+    def test_confirmed_pv_updates_zero_and_signed_velocity_without_waiting_for_standstill(self):
+        runtime, state = self._runtime_state()
+        command = "system/axes/move_vel"
+        self.finish_velocity(runtime, command_profile_velocities(runtime, state, [0, 1], [0, 0], command))
+        with patch.object(runtime.standstill, "confirmed", side_effect=AssertionError("standstill consulted")):
+            for vector in ([0, 0], [10, 0], [25, 500], [0, 500], [5, 0], [0, 0], [-8, 0]):
+                with self.subTest(vector=vector):
+                    pending = command_profile_velocities(runtime, state, [0, 1], vector, command)
+                    self.assertIsNone(pending.poll())
+                    self.finish_velocity(runtime, pending)
+                    self.assertEqual(list(runtime.pdo_feedback_target_velocities), vector)
+
+    def test_changing_one_axis_to_pv_preserves_running_axis_until_vector_is_applied(self):
+        runtime, state = self._runtime_state()
+        self.finish_velocity(runtime, command_profile_velocities(runtime, state, [0], [8], "system/axis/move_vel"))
+        command = "system/axes/move_vel"
+        with patch.object(runtime.standstill, "confirmed", return_value=False):
+            with self.assertRaises(InvalidStateException):
+                command_profile_velocities(runtime, state, [0, 1], [20, 500], command)
         self.assertEqual([slave.rxpdo.target_velocity for slave in runtime.slaves], [8, 0])
+        runtime.slaves[1].rxpdo.controlword |= 0x0100
+        exchange(runtime, cycles=12)
+        pending = command_profile_velocities(runtime, state, [0, 1], [20, 500], command)
+        self.assertEqual([slave.rxpdo.target_velocity for slave in runtime.slaves], [8, 0])
+        self.assertEqual(state["motion_modes"], ["pv", "pp"])
+        self.finish_velocity(runtime, pending)
+        self.assertEqual(list(runtime.pdo_feedback_target_velocities), [20, 500])
+        self.assertFalse(runtime.slaves[1].rxpdo.controlword & 0x0100)
+
+    def test_zero_velocity_gates_mode_change_but_allows_another_pv_update(self):
+        runtime, state = self._runtime_state()
+        command = "system/axis/move_vel"
+        self.finish_velocity(runtime, command_profile_velocities(runtime, state, [0], [8], command))
+        self.finish_velocity(runtime, command_profile_velocities(runtime, state, [0], [0], command))
+        with self.assertRaises(OperationConflictException):
+            require_motion_idle(runtime, state, [0], "system/axis/mode")
+        self.finish_velocity(runtime, command_profile_velocities(runtime, state, [0], [-8], command))
+        self.assertEqual(runtime.pdo_feedback_target_velocities[0], -8)
+
+    def test_stop_cancels_pending_pv_update_and_gates_new_command_even_after_invalid_feedback(self):
+        runtime, state = self._runtime_state()
+        command = "system/axis/move_vel"
+        self.finish_velocity(runtime, command_profile_velocities(runtime, state, [0], [8], command))
+        pending = command_profile_velocities(runtime, state, [0], [20], command)
+        with self.assertRaises(OperationConflictException):
+            command_profile_velocities(runtime, state, [0], [25], command)
+
+        runtime._invalidate_pdo_feedback()
+        # The in-flight vector is cancelled rather than sent after Stop.
         stop_motion_axes(runtime, state, [0])
+        with self.assertRaises(InvalidStateException):
+            pending.poll()
+        exchange(runtime, sleep_after=False)
+        self.assertEqual(runtime.pdo_feedback_target_velocities[0], 0)
         with self.assertRaises(OperationConflictException):
             command_profile_velocities(runtime, state, [0], [-8], command)
         for _ in range(50):
@@ -79,11 +124,33 @@ class VelocityCommandContractTest(unittest.TestCase):
             update_motion_reservations(runtime, state)
             if not state.get("_motion_reservations"):
                 break
-        pending = command_profile_velocities(runtime, state, [0], [-8], command)
-        self.assertIsNone(pending.poll())
+        self.finish_velocity(runtime, command_profile_velocities(runtime, state, [0], [-8], command))
+        self.assertEqual(runtime.pdo_feedback_target_velocities[0], -8)
+
+    def test_stop_with_invalid_feedback_still_protects_idle_pv(self):
+        runtime, state = self._runtime_state()
+        command = "system/axis/move_vel"
+        self.finish_velocity(runtime, command_profile_velocities(runtime, state, [0], [0], command))
+        runtime._invalidate_pdo_feedback()
+        stop_motion_axes(runtime, state, [0])
         exchange(runtime, sleep_after=False)
-        self.assertEqual(pending.poll(), {})
-        self.assertEqual(runtime.slaves[0].rxpdo.target_velocity, -8)
+        with self.assertRaises(OperationConflictException):
+            command_profile_velocities(runtime, state, [0], [10], command)
+
+    def test_steady_pv_validates_entire_vector_before_applying_it(self):
+        runtime, state = self._runtime_state()
+        command = "system/axes/move_vel"
+        self.finish_velocity(runtime, command_profile_velocities(runtime, state, [0, 1], [8, 0], command))
+        with self.assertRaises(LimitViolationException):
+            command_profile_velocities(runtime, state, [0, 1], [25, 60000], command)
+        with patch.object(runtime, "pdo_feedback_time", 0.0):
+            with self.assertRaises(InvalidStateException):
+                command_profile_velocities(runtime, state, [0, 1], [25, 0], command)
+        # The PDO controlword may have been changed before the drive reports it.
+        runtime.slaves[1].rxpdo.controlword = 0x0007
+        with self.assertRaises(InvalidStateException):
+            command_profile_velocities(runtime, state, [0, 1], [25, 0], command)
+        self.assertEqual([slave.rxpdo.target_velocity for slave in runtime.slaves], [8, 0])
 
     def test_move_vel_rejects_velocity_above_axis_motion_limit(self):
         runtime, state = self._runtime_state()

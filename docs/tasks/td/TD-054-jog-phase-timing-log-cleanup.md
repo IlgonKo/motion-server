@@ -19,11 +19,11 @@
 
 - `Jog phase timing` 출력을 제거한다. 정상 Jog의 상태 전이, PDO 전송, 정지 확인, 모드 복원 및
   타임아웃 판정에 사용하는 시각·주기 추적을 보존한다.
-- Jog 전이 실패·타임아웃 진단과 별도 복원 상태 로그는 기존 출력 계약을 따른다.
+- 복원 모드 확인 시점을 측정하던 `Jog restore mode confirmed` 임시 로그도 제거한다. Jog 완료·실패·타임아웃을 기록한다.
 
 ## 완료 조건
 
-- 정상 Jog Start·Stop과 이전 모드 복원, 두 축 Sync Jog Stop에서 `Jog phase timing`이 출력되지 않는다.
+- 정상 Jog Start·Stop과 이전 모드 복원, 두 축 Sync Jog Stop에서 `Jog phase timing`과 `Jog restore mode confirmed`가 출력되지 않는다.
 - 기존 Jog 전이 테스트에서 정지 확인·모드 복원·타임아웃과 요청 응답이 유지되고, 타임아웃 시 실패 진단을 확인한다.
 
 ## 검증 · 2026-12-10

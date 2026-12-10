@@ -10,6 +10,7 @@ from motion_server.control.motion_admission import (
     register_motion_operation,
     release_motion_operation,
     reserve_motion,
+    track_pv_setpoint,
 )
 from motion_server.device_manager.profile_access import axis_device_profile
 from motion_server.failure import (
@@ -32,6 +33,12 @@ class DriveModeTransition:
         self.requested_modes = {
             axis: axis_device_profile(runtime, axis).mode_code(mode) for axis in self.axes
         }
+        self.changing_axes = tuple(
+            axis for axis, code in self.requested_modes.items()
+            if (int(self.runtime.slaves[axis].rxpdo.mode_of_operation) != code
+                or int(self.runtime.slaves[axis].txpdo.mode_of_operation_display) != code)
+        )
+        self.velocity_applied = False
         self.error = None
         self.mode_confirmed = False
         self.timeout = max(0.25, 5 * runtime.cycle_time)
@@ -39,18 +46,13 @@ class DriveModeTransition:
     def start(self):
         register_motion_operation(self.state, self)
         try:
-            changes = [
-                axis for axis, code in self.requested_modes.items()
-                if (int(self.runtime.slaves[axis].rxpdo.mode_of_operation) != code
-                    or int(self.runtime.slaves[axis].txpdo.mode_of_operation_display) != code)
-            ]
-            if changes:
-                for axis in self.axes:
+            if self.changing_axes:
+                for axis in self.changing_axes:
                     clear_axis_velocity_command(self.runtime, axis)
                     hold_axis_at_actual_position(self.runtime, self.state, axis)
                     pdo = self.runtime.slaves[axis].rxpdo
                     pdo.controlword &= ~(0x0070 | 0x1800)
-                for axis in changes:
+                for axis in self.changing_axes:
                     # Preserve the device profile's online SDO mode write.
                     # Normal cyclic PDOs replace the old per-axis exchange loop.
                     axis_device_profile(self.runtime, axis).configure_mode_code(
@@ -79,16 +81,20 @@ class DriveModeTransition:
         for axis in self.axes:
             self.state["motion_modes"][axis] = self.mode
         update_motion_mode_summary(self.state)
+        if self.mode == "pv":
+            for axis in self.changing_axes:
+                # The old mode's Halt can be released once the new mode has
+                # been confirmed with neutral output.
+                self.runtime.slaves[axis].rxpdo.controlword &= ~0x0100
         self.mode_confirmed = True
         if self.velocities is None:
             self.phase = "done"
             return
+        self.velocity_applied = True
         for axis, velocity in self.velocities.items():
-            slave = self.runtime.slaves[axis]
-            slave.rxpdo.target_velocity = velocity
-            slave.rxpdo.controlword = 0x000F
+            track_pv_setpoint(self.runtime, self.state, axis, velocity)
+            self.runtime.slaves[axis].rxpdo.target_velocity = velocity
             self.runtime.sync_velocity_command(axis, velocity)
-            reserve_motion(self.runtime, self.state, axis, continuous=velocity != 0)
         self.arm("velocity_sent")
 
     def poll(self):
@@ -138,7 +144,8 @@ class DriveModeTransition:
         release_motion_operation(self.state, self)
         if reason == "axis_fault" and self.mode_confirmed:
             return
-        for axis, old_mode in self.old_modes.items():
+        affected_axes = self.axes if self.velocity_applied else self.changing_axes
+        for axis in affected_axes:
             slave = self.runtime.slaves[axis]
             if int(slave.txpdo.statusword) & 8:
                 continue
@@ -147,7 +154,7 @@ class DriveModeTransition:
                 if not self.mode_confirmed:
                     slave.rxpdo.mode_of_operation = axis_device_profile(
                         self.runtime, axis,
-                    ).mode_code(old_mode)
+                    ).mode_code(self.old_modes[axis])
                 if self.velocities is not None:
                     hold_axis_at_actual_position(self.runtime, self.state, axis)
                     reserve_motion(self.runtime, self.state, axis)

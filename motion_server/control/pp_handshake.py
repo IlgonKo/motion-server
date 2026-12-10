@@ -143,7 +143,6 @@ class PpHandshake:
                 reserve_motion(self.runtime, self.state, axis, position=self.positions[axis],
                                pp_acknowledged=True)
             release_motion_operation(self.state, self)
-            self.log("success")
             return {}
         except Exception as error:
             self.abort(error, "failed")
@@ -173,9 +172,9 @@ class PpHandshake:
                     f"PP cleanup failed: request_id={self.request_id!r} axis={axis} error={exc}",
                     include_history=False,
                 )
-        self.log(reason)
+        self.log_failure(reason)
 
-    def log(self, result):
+    def log_failure(self, result):
         for axis, sample in self.samples.items():
             feedback = self.runtime.slaves[axis].txpdo
             sample["mode_display"] = int(feedback.mode_of_operation_display)
@@ -190,7 +189,4 @@ class PpHandshake:
             "first_tx_ms": self.first_transmits, "axis_feedback": self.samples,
         }
         message = "PP set-point handshake: " + json.dumps(evidence)
-        if result == "success":
-            self.runtime.logger.status(message)
-        else:
-            self.runtime.logger.event(message, include_history=False)
+        self.runtime.logger.event(message, include_history=False)

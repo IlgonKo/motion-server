@@ -449,11 +449,17 @@ Examples:
 {"cmd": "system/axis/mode", "axis": 0, "mode": "pp"}
 ```
 
-PP 위치 이동, PV 속도 이동, Homing 시작 및 명시적 모드 변경은 대상 축의 정지가 유효한
-PDO 피드백의 실제 속도와 위치 변동으로 확인되고 진행 중인 지령이 없을 때 접수한다.
-다축 요청은 접수 조건을 대상 전체에 적용한다. PP는 지령 접수 후 목표 도달·정지가 확인될
-때까지, PV는 Stop으로 속도 지령이 정리되고 정지가 확인될 때까지 후속 이동을 거부한다.
-운전 중 정지는 `stop`을 사용한다. `move_vel(0)`에도 동일한 접수 제한을 적용한다.
+PP 위치 이동, Homing 시작 및 모드 변경은 유효한 PDO의 실제 속도·위치로 대상 축의
+정지가 확인되고 진행 중인 지령이 없을 때 접수한다. PP의 접수 보호는 목표 도달과 정지가
+확인되면 해제한다.
+
+이미 PV Mode Display가 확인된 축의 `move_vel`은 운전 중에도 속도를 갱신한다. 다축
+요청은 대상마다 유효 PDO, 제어권, Servo On, Fault와 속도 한계를 확인한 뒤 전체를
+적용한다. 다른 모드에서 PV로 진입하는 축은 공통 정지와 새 Mode Display 확인을 거친다.
+0속도도 갱신 값으로 사용할 수 있다. 명시적 `stop` 후에는 새 PDO에서 실제 정지가
+확인되기 전까지 새 속도 지령을 거부한다. `move_vel`의 Success는 해당 속도 벡터의
+PDO 송신 확인 시점에 반환한다. 같은 축에 앞 요청의 송신 확인이나 모드 전환이 남아
+있다면 새 요청은 `OPERATION_CONFLICT`이며, 클라이언트는 앞 요청의 응답 후 갱신한다.
 ([TD-046](tasks/td/TD-046-motion-command-standstill-admission.md),
 [TD-053](tasks/td/TD-053-pp-setpoint-handshake.md), [TD-055](tasks/td/TD-055-axis-standstill-motion-state.md))
 

@@ -470,7 +470,7 @@ class JogModeTransitionTest(unittest.TestCase):
         self.runtime.frame()
         self.assertIsInstance(self.start(), DeferredResponse)
 
-    def test_field_trial_logs_late_mode_confirmation_and_waits_for_standstill(self):
+    def test_late_mode_confirmation_waits_for_standstill_without_temporary_logs(self):
         slave = self.running()
         pending = self.stop()
         self.poll_frames(pending, STANDSTILL_SAMPLES)
@@ -485,7 +485,8 @@ class JogModeTransitionTest(unittest.TestCase):
         self.assertEqual(pending.poll(), {})
         lines = "\\n".join(call.args[0] for call in self.runtime.logger.status.call_args_list)
         self.assertNotIn("Jog phase timing", lines)
-        self.assertIn("mode_display=1 observed_after_tx_ms=160.0", lines)
+        self.assertNotIn("Jog restore mode confirmed", lines)
+        self.assertIn("Jog transition completed: axis=0 command=system/axis/jog_stop mode=pp", lines)
 
     def test_field_trial_keeps_the_100ms_feedback_deadline(self):
         self.running()

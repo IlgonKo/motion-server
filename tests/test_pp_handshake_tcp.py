@@ -121,9 +121,8 @@ MOTION_SERVER_STATUS_LOGS=1
                 events = [json.loads(line.split("PP set-point handshake: ", 1)[1])
                           for line in output.splitlines() if "PP set-point handshake: " in line]
                 by_id = {event["request_id"]: event for event in events}
-                delayed = by_id[self.request_ids["delayed"]]["axis_feedback"]
-                self.assertLess(delayed["0"]["first_rise"]["cycle"], delayed["1"]["first_rise"]["cycle"])
-                self.assertIsNotNone(delayed["1"]["first_fall"])
+                self.assertNotIn(self.request_ids["delayed"], by_id)
+                self.assertTrue(all(event["result"] != "success" for event in events))
                 missing = by_id[self.request_ids["missing"]]
                 self.assertEqual(missing["phase"], "ack_set")
                 self.assertIsNotNone(missing["axis_feedback"]["0"]["first_rise"])

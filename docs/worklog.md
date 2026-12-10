@@ -6,6 +6,21 @@
 
 ## 2026-12-10
 
+### TD-056 축 Fault Reset 중 Heartbeat 단절 등록
+
+- 실축 Z의 Warning 해제 시험에서 축 Fault Reset 처리가 170.620 ms 걸렸고, 시험 연결이
+  Heartbeat timeout으로 종료되어 제어권이 회수됐다. 재접속 조회에서 Warning B7과 서버 진단 해제를 확인했다.
+- Jog/Homing처럼 정상 PDO 주기에서 Reset 펄스와 준비 전이를 진행하는 방향, 취소·timeout 및
+  기존 Heartbeat 설정으로 검증할 조건을 [TD-056](tasks/td/TD-056-axis-fault-reset-heartbeat.md)에 기록했다.
+
+### TD-053·055 PV 연속 속도 갱신 계약 수정
+
+- DT Demo Sync의 6축 0속도 벡터 후 약 60 ms 만에 들어온 속도 갱신이 정지 예약에 걸린 것을 확인했다.
+- 확인된 PV 모드에서는 0을 포함한 연속 속도 지령을 허용하고, PV 진입과 명시적 Stop 이후에는 공통 정지 판정을 유지했다.
+- 다축 벡터 전체를 검증하고 모드 전환 중 기존 PV 축의 속도 지령을 유지한다.
+- 6축 Mock TCP에서 0→비영속도, 축별 0 교차, 전축 0 후 재가속 및 Stop 경계를 검증했다.
+- 이전 환경·기존 실패 제외 범위에서 격리 Python 회귀 694건 통과, 6건 스킵. API 문서 검사 0건 오류.
+
 ### TD-055 DT-Demo 실제·가상 혼합 인수 및 완료
 
 - Docker 이미지 `a84d1eefd614`를 빌드해 모션 서버를 재기동했다. 기동 직후 실축

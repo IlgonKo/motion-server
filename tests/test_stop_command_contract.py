@@ -27,6 +27,8 @@ class ReceivePdo:
 
 
 class StopRuntime:
+    pdo_command_boundary = 0
+
     def __init__(self, axes):
         self.slaves = axes
         self.logger = SimpleNamespace(status=lambda _message: None)

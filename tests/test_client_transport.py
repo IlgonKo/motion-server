@@ -47,23 +47,19 @@ class _LineSocket:
 
 
 class ClientTransportTests(unittest.TestCase):
-    def test_close_records_distinct_reason_before_cleanup(self):
+    def test_close_logs_one_line_with_reason_and_cancels_pending_response(self):
         for reason in ("peer_eof", "heartbeat_ack_timeout", "send_error", "receive_error"):
-            client = dict(id=1, conn=Mock(), addr=("127.0.0.1", 1234),
-                          output_buffer=bytearray(b"pending"),
-                          close_reason=reason, heartbeat_deadline=9.9,
-                          last_heartbeat_ack_at=9.8, last_service_gap_ms=215.5)
-            logger = Mock()
-            runtime = Mock(logger=logger)
-            with patch("motion_server.app.client_transport.time.monotonic", return_value=10):
+            with self.subTest(reason=reason):
+                connection = Mock()
+                deferred = Mock()
+                logger = Mock()
+                runtime = Mock(logger=logger)
+                client = dict(id=1, conn=connection, close_reason=reason,
+                              pending_responses=[({}, deferred, runtime)])
                 close_client(client, runtime, {"command_authority_owner": None})
-            evidence = json.loads(logger.status.call_args_list[0].args[0].split(": ", 1)[1])
-            self.assertEqual(evidence["reason"], reason)
-            self.assertEqual(evidence["ack_overdue_ms"], 100)
-            self.assertEqual(evidence["last_ack_age_ms"], 200)
-            self.assertEqual(evidence["buffered_bytes"], 7)
-            self.assertEqual(evidence["service_gap_ms"], 215.5)
-            client["conn"].close.assert_called_once()
+                logger.status.assert_called_once_with(f"Client disconnected: id=1 reason={reason}")
+                deferred.cancel.assert_called_once()
+                connection.close.assert_called_once()
 
     @patch("motion_server.app.client_transport.select.select")
     def test_eof_does_not_poll_pending_start(self, select_mock):

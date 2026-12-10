@@ -220,11 +220,6 @@ class JogTransition:
                 if not self.mode_confirmed:
                     self.mode_confirmed = True
                     self.progress_at = now
-                    self.runtime.logger.status(
-                        f"Jog restore mode confirmed: axis={self.axis} request_id={self.request_id!r} "
-                        f"mode_display={mode} "
-                        f"observed_after_tx_ms={(self.runtime.pdo_feedback_time - self.first_tx_at) * 1000:.1f}"
-                    )
                 if not self._standstill_confirmed():
                     self._wait_for_standstill(slave, now, "jog_restore_standstill")
                     return None

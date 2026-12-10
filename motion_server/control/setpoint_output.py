@@ -6,7 +6,7 @@ from motion_server.control.axis_operations import (
     reject_if_any_axis_disabled,
 )
 from motion_server.control.drive_mode_transition import DriveModeTransition
-from motion_server.control.motion_admission import require_motion_idle
+from motion_server.control.motion_admission import require_pv_velocity_admission
 from motion_server.api import require_int32
 from motion_server.failure import InvalidStateException, LimitViolationException
 
@@ -38,7 +38,11 @@ def command_profile_velocities(
         require_pdo_fields_for_mode(runtime, "pv", axis_index)
 
     reject_if_velocity_limits_exceeded(runtime, state, axis_indices, velocities)
-    require_motion_idle(runtime, state, axis_indices, command)
+    for axis in axis_indices:
+        # Respect a pending disable or Quick Stop even before TxPDO catches up.
+        if int(runtime.slaves[axis].rxpdo.controlword) & 0x008F != 0x000F:
+            raise InvalidStateException(command, "axis_output_not_enabled")
+    require_pv_velocity_admission(runtime, state, axis_indices, command)
 
     targets = {
         axis: require_int32(velocity, f"axis {axis} target_velocity")

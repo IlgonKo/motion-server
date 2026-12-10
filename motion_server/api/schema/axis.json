@@ -461,7 +461,7 @@
           "$ref": "https://motion-server.local/schema/axis.json#/$defs/system_axis_move_vel_response"
         }
       },
-      "description": "Request for system/axis/move_vel. Targets must be confirmed stationary with no active motion command. Success confirms cyclic target velocity output."
+      "description": "Request for system/axis/move_vel. A confirmed PV axis accepts velocity updates during motion, including zero. PV mode entry and motion after an explicit Stop require confirmed standstill. Success confirms cyclic target velocity output."
     },
     "system_axis_jog_start": {
       "type": "object",
@@ -1200,7 +1200,7 @@
           "$ref": "https://motion-server.local/schema/axis.json#/$defs/system_axes_move_vel_response"
         }
       },
-      "description": "Request for system/axes/move_vel. Targets must be confirmed stationary with no active motion command. Success confirms cyclic target velocity output."
+      "description": "Request for system/axes/move_vel. Confirmed PV axes accept velocity updates during motion, including zero. Each axis entering PV or starting after an explicit Stop requires confirmed standstill. Success confirms cyclic target velocity output."
     },
     "system_axes_trajectory": {
       "type": "object",
