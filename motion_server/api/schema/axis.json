@@ -1200,7 +1200,7 @@
           "$ref": "https://motion-server.local/schema/axis.json#/$defs/system_axes_move_vel_response"
         }
       },
-      "description": "Request for system/axes/move_vel. Confirmed PV axes accept velocity updates during motion, including zero. Each axis entering PV or starting after an explicit Stop requires confirmed standstill. Success confirms cyclic target velocity output."
+      "description": "Request for system/axes/move_vel. Every axis must already be in confirmed Profile Velocity mode, selected via system/axis/mode. Velocity updates, including zero, are allowed during PV motion. An explicit Stop requires confirmed standstill before any new update. Success confirms cyclic target velocity output."
     },
     "system_axes_trajectory": {
       "type": "object",

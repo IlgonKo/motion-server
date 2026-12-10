@@ -1,6 +1,7 @@
 import unittest
 from datetime import datetime, timezone
 from types import SimpleNamespace
+from unittest.mock import Mock
 
 from control_panel.axis_control_panel.client import AxisServerClient
 from control_panel.axis_control_panel.control_panel import AxisServerControlPanel
@@ -34,6 +35,29 @@ class _PanelVar:
 
     def get(self):
         return self.value
+
+
+class AxisMultiMotionTest(unittest.TestCase):
+    def test_run_uses_confirmed_modes_without_sending_a_mode_command(self):
+        panel = MotionMixin()
+        panel.latest_motion_modes = ["pp", "pv"]
+        panel.client = Mock()
+
+        panel.send_multi_axis_command([0, 1], ["pp", "pv"], [100, 25], [50, None])
+
+        panel.client.send_motion_mode.assert_not_called()
+        panel.client.send_axes_move_absolute.assert_called_once_with([0], [100], [50])
+        panel.client.send_axes_move_velocity.assert_called_once_with([1], [25])
+
+    def test_run_waits_for_selected_mode_before_sending_any_motion(self):
+        panel = MotionMixin()
+        panel.latest_motion_modes = ["pp", "pp"]
+        panel.client = Mock()
+
+        with self.assertRaisesRegex(ValueError, "Wait for axis 1 to confirm PV"):
+            panel.send_multi_axis_command([0, 1], ["pp", "pv"], [100, 25])
+
+        self.assertEqual(panel.client.mock_calls, [])
 
 
 class AxisMotionSettingsTest(unittest.TestCase):

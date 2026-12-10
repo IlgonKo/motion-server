@@ -1093,3 +1093,16 @@ Tech Debt 상태 값은 `open`, `in_progress`, `complete`를 사용한다.
   - Fault/Warning 확인, 단일 응답, timeout·취소 및 오래된 지령 차단을 검증한다.
   - Mock·Soft ESC 회귀와 실장비 Warning 해제 및 연결 유지를 기록한다.
 - 상세: [TD-056 기술 명세](tasks/td/TD-056-axis-fault-reset-heartbeat.md)
+
+### TD-057 명시적 PV 모드 전환과 속도 지령 분리
+
+- 상태: `complete`
+- 우선순위: 높음
+- 진행: 격리 기능 회귀 147건 통과. API 문서 검사 오류 0건.
+- 관련 작업: DEC-059, TD-034, TD-046, TD-053, TD-055
+- 요약: 축 모드는 명시적으로 선택하며 속도 지령은 대상 전체의 확인된 PV 모드에서만 접수한다.
+- 완료 조건:
+  - 비PV 또는 PV 미확인 축이 포함되면 지령 전체를 거부한다.
+  - 확인된 PV에서 기존 연속 속도 갱신·송신 확인·정지 보호와 명시적 모드 변경 로그를 검증한다.
+  - Axis Control Panel, API 문서·스키마 및 자동 시험을 새 계약과 맞춘다.
+- 상세: [TD-057 기술 명세](tasks/td/TD-057-explicit-pv-mode-selection.md)

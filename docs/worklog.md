@@ -6,6 +6,14 @@
 
 ## 2026-12-10
 
+### TD-057 명시적 PV 모드 전환과 속도 지령 분리
+
+- `axis/mode`로 PV를 선택하고 Mode Display 확인 이후에만 `move_vel`을 접수하도록 했다.
+  비PV 또는 미확인 축이 포함된 다축 속도 벡터는 전체 거부한다.
+- 명시적 모드 전환 성공·실패 로그를 복원했고 Axis Control Panel의 Run과 반복에서
+  확인된 모드를 사용한다. [TD-057](tasks/td/TD-057-explicit-pv-mode-selection.md)과 API 문서에 계약을 기록했다.
+- 격리 기능 회귀 147건 통과, API 문서 검사 오류 0건. 기존 예외 처리 allowlist 불일치 1건을 확인했다.
+
 ### TD-056 축 Fault Reset 중 Heartbeat 단절 등록
 
 - 실축 Z의 Warning 해제 시험에서 축 Fault Reset 처리가 170.620 ms 걸렸고, 시험 연결이

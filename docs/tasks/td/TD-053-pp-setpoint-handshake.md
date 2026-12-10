@@ -1,5 +1,8 @@
 # TD-053 PP 핸드셰이크 비동기 전환 및 축별 ACK 진단
 
+> `move_vel`의 자동 PV 진입 계약은 [TD-057](TD-057-explicit-pv-mode-selection.md)로 개정됐다.
+> PV 모드는 `axis/mode`로 명시적으로 선택한다.
+
 ## 현재 상태
 
 - 등록일: 2026-12-10

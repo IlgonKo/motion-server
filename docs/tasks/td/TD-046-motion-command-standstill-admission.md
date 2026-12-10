@@ -1,5 +1,8 @@
 # TD-046 운전 중 명령 접수 제한 및 Jog 비동기 상태 전이
 
+> `move_vel`의 자동 PV 진입 계약은 [TD-057](TD-057-explicit-pv-mode-selection.md)로 개정됐다.
+> PV 모드는 `axis/mode`로 명시적으로 선택한다.
+
 ## 현재 상태
 
 - 등록일: 2026-11-26

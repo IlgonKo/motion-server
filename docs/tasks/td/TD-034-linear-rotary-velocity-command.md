@@ -5,6 +5,9 @@
 - 우선순위: 보통
 - 후속 작업: RF-018
 
+> `move_vel`의 자동 PV 진입 계약은 [TD-057](TD-057-explicit-pv-mode-selection.md)로 개정됐다.
+> PV 모드는 `axis/mode`로 명시적으로 선택한다.
+
 ## 배경
 
 RF-018은 DualSense 같은 gamepad의 stick 입력으로 X/Y/Z/Rotation을 동시에 수동 velocity 제어하는

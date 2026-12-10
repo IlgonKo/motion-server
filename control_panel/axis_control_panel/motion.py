@@ -66,7 +66,8 @@ class MotionMixin:
 
     def send_multi_axis_command(self, axes, modes, values, profile_velocities=None):
         for axis_index, mode in zip(axes, modes):
-            self.client.send_motion_mode(mode, axis_index)
+            if self.latest_motion_modes[axis_index] != mode:
+                raise ValueError(f"Wait for axis {axis_index} to confirm {mode.upper()} before running.")
 
         position_axes = []
         positions = []
@@ -424,14 +425,16 @@ class MotionMixin:
         modes = list(self.multi_repeat_modes)
         targets = list(self.multi_repeat_points[self.multi_repeat_index])
         if self.multi_repeat_last_targets is None:
-            self.try_send(
+            if not self.try_send(
                 lambda: self.send_multi_axis_command(
                     axes,
                     modes,
                     targets,
                     self.multi_repeat_profile_velocities,
                 )
-            )
+            ):
+                self.stop_multi_repeat()
+                return
             self.multi_repeat_last_targets = targets
             return
 
@@ -466,14 +469,16 @@ class MotionMixin:
             or generation != self.multi_repeat_generation
         ):
             return
-        self.try_send(
+        if not self.try_send(
             lambda: self.send_multi_axis_command(
                 axes,
                 modes,
                 targets,
                 self.multi_repeat_profile_velocities,
             )
-        )
+        ):
+            self.stop_multi_repeat()
+            return
         self.multi_repeat_last_targets = list(targets)
         self.multi_repeat_waiting_to_send = False
 

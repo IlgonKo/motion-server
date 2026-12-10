@@ -30,7 +30,6 @@ def require_pv_velocity_admission(runtime, state, axes, command):
             or time.monotonic() - runtime.pdo_feedback_time > max(.05, 3 * runtime.cycle_time)):
         raise InvalidStateException(command, "process_data_invalid")
 
-    changing_axes = []
     for axis in axes:
         slave = runtime.slaves[axis]
         pv_mode = axis_device_profile(runtime, axis).PROFILE_VELOCITY_MODE
@@ -40,15 +39,11 @@ def require_pv_velocity_admission(runtime, state, axes, command):
             and int(slave.txpdo.mode_of_operation_display) == pv_mode
         )
         if not confirmed_pv:
-            changing_axes.append(axis)
-            continue
+            raise InvalidStateException(command, "pv_mode_unconfirmed")
         if _motion_active(runtime, state, axis, pv_update=True):
             raise OperationConflictException(command, "axis_motion_active")
         if int(slave.rxpdo.controlword) & 0x0100:
             raise InvalidStateException(command, "axis_halted")
-
-    if changing_axes:
-        require_motion_idle(runtime, state, changing_axes, command)
 
 
 def _motion_active(runtime, state, axis, *, pv_update=False):

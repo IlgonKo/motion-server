@@ -81,7 +81,21 @@ class PvVelocityUpdateTcpTest(unittest.TestCase):
 
         success(owner, "system/authority/request")
         success(owner, "system/axes/enable", axes=axes)
+        rejected = owner.request({"cmd": "system/axis/move_vel", "axis": 3, "velocity": 25})
+        self.assertEqual(rejected["failure"]["code"], "INVALID_STATE", rejected)
+        self.assertEqual(rejected["failure"]["details"]["state"], "pv_mode_unconfirmed", rejected)
+
+        success(owner, "system/axis/mode", axis=3, mode="pv")
+        rejected = owner.request(dict(cmd="system/axes/move_vel", axes=axes, velocities=[25, 0, 0, 0, 0, 0]))
+        self.assertEqual(rejected["failure"]["code"], "INVALID_STATE", rejected)
+        self.assertEqual(rejected["failure"]["details"]["state"], "pv_mode_unconfirmed", rejected)
+        status = success(viewer, "system/axes/status")
+        self.assertEqual(status["command_velocities"], [0] * 6)
         for axis in axes:
+            status = success(viewer, "system/axis/status", axis=axis)
+            self.assertEqual(status["mode_display"], 3 if axis == 3 else 1)
+
+        for axis in axes[1:]:
             success(owner, "system/axis/mode", axis=axis, mode="pv")
 
         success(owner, "system/axes/move_vel", axes=axes, velocities=[0] * 6)

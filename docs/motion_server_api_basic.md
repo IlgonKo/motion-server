@@ -453,15 +453,19 @@ PP 위치 이동, Homing 시작 및 모드 변경은 유효한 PDO의 실제 속
 정지가 확인되고 진행 중인 지령이 없을 때 접수한다. PP의 접수 보호는 목표 도달과 정지가
 확인되면 해제한다.
 
-이미 PV Mode Display가 확인된 축의 `move_vel`은 운전 중에도 속도를 갱신한다. 다축
-요청은 대상마다 유효 PDO, 제어권, Servo On, Fault와 속도 한계를 확인한 뒤 전체를
-적용한다. 다른 모드에서 PV로 진입하는 축은 공통 정지와 새 Mode Display 확인을 거친다.
-0속도도 갱신 값으로 사용할 수 있다. 명시적 `stop` 후에는 새 PDO에서 실제 정지가
-확인되기 전까지 새 속도 지령을 거부한다. `move_vel`의 Success는 해당 속도 벡터의
-PDO 송신 확인 시점에 반환한다. 같은 축에 앞 요청의 송신 확인이나 모드 전환이 남아
-있다면 새 요청은 `OPERATION_CONFLICT`이며, 클라이언트는 앞 요청의 응답 후 갱신한다.
-([TD-046](tasks/td/TD-046-motion-command-standstill-admission.md),
-[TD-053](tasks/td/TD-053-pp-setpoint-handshake.md), [TD-055](tasks/td/TD-055-axis-standstill-motion-state.md))
+먼저 각 대상 축에 `system/axis/mode`(`mode: "pv"`)를 보내 실제 Mode Display
+(`0x6061=3`) 확인을 뜻하는 Success를 기다린다. 단축·다축 `move_vel`은 서버 모드,
+PDO 출력 모드, 유효한 Mode Display가 모두 PV인 대상에 속도 지령을 적용한다.
+속도 0을 포함해 한 축이라도 PV가 미확인인 경우 전체 요청을 `INVALID_STATE`
+(`pv_mode_unconfirmed`)로 거부한다.
+
+확인된 PV에서는 운전 중에도 0을 포함해 속도를 갱신할 수 있다. 대상마다 제어권,
+Servo On, Fault, 유효 PDO와 속도 한계를 확인한다. 명시적 `stop` 후에는 새 PDO에서
+실제 정지가 확인될 때까지 기다린다. `move_vel`의 Success는 해당 속도 벡터의 PDO 송신
+확인 시점에 반환한다. 같은 축에 앞 요청의 송신 확인이나 모드 전환이 진행 중이면
+`OPERATION_CONFLICT`이며, 앞 요청의 응답 후 갱신한다.
+([TD-057](tasks/td/TD-057-explicit-pv-mode-selection.md),
+[TD-055](tasks/td/TD-055-axis-standstill-motion-state.md))
 
 Homing은 대상 축이 이미 Operation Enabled인 상태에서 요청한다. 서버는 대상 축의
 잔여 Start=0을 먼저 전송하고 Homing 모드를 요청한다. 모든 대상 축의 실제
@@ -496,6 +500,12 @@ Stop·Disable·Drive Fault·권한 상실·연결 종료·Bus 복구 이후에�
 
 PP의 `move_abs`·`move_rel` Success는 드라이브의 새 목표 접수 확인을 뜻한다.
 목표 도달은 기존 Feedback을 사용한다.
+
+속도 이동 전 모드 전환을 요청하고 Success를 기다린다.
+
+```json
+{"cmd": "system/axis/mode", "axis": 0, "mode": "pv"}
+```
 
 속도 이동:
 
@@ -667,7 +677,7 @@ Examples:
 }
 ```
 
-다축 속도 이동:
+다축 속도 이동은 각 대상 축의 `system/axis/mode` Success 확인 후 요청한다.
 
 ```json
 {
