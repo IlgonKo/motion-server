@@ -17,6 +17,7 @@ from motion_server.control.axis_operations import (
     reject_if_any_axis_disabled,
 )
 from motion_server.control.setpoint_output import command_csp_positions
+from motion_server.control.motion_admission import cancel_motion_operations, require_motion_idle
 from motion_server.api import public_command_name
 from motion_server.api.encoder import status_data
 from motion_server.api.decoder import selected_axes
@@ -27,7 +28,7 @@ from motion_server.control.trajectory_verifier import (
     normalize_trajectory_points,
     validate_trajectory_limits,
 )
-from motion_server.failure import OperationException, UnsupportedOperationException
+from motion_server.failure import OperationConflictException, OperationException, UnsupportedOperationException
 
 
 def reject_trajectory(state, message, inactive_trajectory_state):
@@ -129,6 +130,11 @@ def move(
         )
         return
 
+    if any(axis in state.get("_pending_motion", {}) for axis in axes):
+        raise OperationConflictException("system/axes/trajectory", "axis_motion_active")
+    entering_csp = [axis for axis in axes if state["motion_modes"][axis] != "csp"]
+    if entering_csp:
+        require_motion_idle(runtime, state, entering_csp, "system/axes/trajectory")
     ensure_csp_mode(runtime, state, axes)
     log_trajectory_debug(
         "before_command",
@@ -239,6 +245,7 @@ def stop(message, runtime, state, client):
         state["trajectory"]["message"] = "Axis operation is disabled."
         return
 
+    cancel_motion_operations(runtime, state, axes, "axis_stop", reserve_stop=True)
     ensure_csp_mode(runtime, state, axes)
     positions = actual_positions(runtime)
     state["target_positions"] = positions

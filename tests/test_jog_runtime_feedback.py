@@ -1,7 +1,7 @@
 """Evidence must describe transmitted PDO, including prepare/send separation."""
 import unittest
 from types import SimpleNamespace
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 from motion_server.app.runtime import AxisRuntime
 
 
@@ -9,13 +9,18 @@ class JogRuntimeFeedbackTest(unittest.TestCase):
     def runtime(self):
         axis = SimpleNamespace(
             rxpdo=SimpleNamespace(mode_of_operation=1, controlword=15),
-            txpdo=SimpleNamespace(statusword=0x27, mode_of_operation_display=1),
+            txpdo=SimpleNamespace(statusword=0x27, mode_of_operation_display=1,
+                                  actual_position=0, actual_velocity=0),
         )
         manager = SimpleNamespace(
-            axis_devices=[axis], axes=Mock(), prepare_processdata=Mock(),
+            axis_devices=[axis], ethercat_master=SimpleNamespace(cycle_time=.01), axes=Mock(), prepare_processdata=Mock(),
             send_processdata=Mock(), receive_processdata=Mock(return_value=2),
             expected_wkc=lambda: 2,
         )
+        self.clock = 0.0
+        timer = patch("motion_server.app.runtime.time.monotonic", side_effect=lambda: self.clock)
+        timer.start()
+        self.addCleanup(timer.stop)
         controller = Mock(axis_count=1)
         return AxisRuntime(manager, controller), axis
 
@@ -44,19 +49,21 @@ class JogRuntimeFeedbackTest(unittest.TestCase):
         self.assertEqual(runtime.pdo_feedback_cycle, 0)
         self.assertEqual(runtime.pdo_feedback_commands, ())
 
-    def test_standstill_requires_three_distinct_valid_cycles_and_excludes_prepared_output(self):
+    def test_standstill_requires_a_full_fresh_window_and_excludes_prepared_output(self):
         runtime, _ = self.runtime()
         runtime.prepare_processdata()
         boundary = runtime.pdo_command_boundary
         self.assertEqual(boundary, 1)
-        for _ in range(3):
+        for _ in range(11):
+            self.clock += .01
             runtime.send_processdata()
             runtime.receive_processdata()
             runtime.prepare_processdata()
         self.assertTrue(runtime.standstill.confirmed(0))
         self.assertFalse(runtime.standstill.confirmed(0, after_cycle=boundary))
-        runtime.receive_processdata()  # same transmission, not a fourth cycle
+        runtime.receive_processdata()  # same transmission, so the window cannot advance
         self.assertFalse(runtime.standstill.confirmed(0, after_cycle=boundary))
+        self.clock += .01
         runtime.send_processdata()
         runtime.receive_processdata()
         self.assertTrue(runtime.standstill.confirmed(0, after_cycle=boundary))

@@ -27,6 +27,9 @@ class AxisRuntime:
         self.pdo_transmit_time = 0.0
         self.pdo_feedback_commands = ()
         self._prepared_axis_commands = ()
+        self._prepared_target_velocities = ()
+        self._sent_target_velocities = ()
+        self.pdo_feedback_target_velocities = ()
         self.pdo_sent_commands = ()
         self._pdo_prepared = False
         self.standstill = StandstillFeedback(motion_controller.axis_count)
@@ -154,6 +157,9 @@ class AxisRuntime:
             (int(axis.rxpdo.mode_of_operation), int(axis.rxpdo.controlword))
             for axis in self.slaves
         )
+        self._prepared_target_velocities = tuple(
+            getattr(axis.rxpdo, "target_velocity", None) for axis in self.slaves
+        )
         self._pdo_prepared = True
 
     @property
@@ -167,6 +173,7 @@ class AxisRuntime:
         self.pdo_tx_cycle += 1
         self.pdo_transmit_time = time.monotonic()
         self.pdo_sent_commands = self._prepared_axis_commands
+        self._sent_target_velocities = self._prepared_target_velocities
 
     def _invalidate_pdo_feedback(self):
         self.pdo_feedback_valid = False
@@ -185,7 +192,11 @@ class AxisRuntime:
             self.pdo_feedback_cycle = self.pdo_tx_cycle
             self.pdo_feedback_time = time.monotonic()
             self.pdo_feedback_commands = self.pdo_sent_commands
-            self.standstill.observe(self.pdo_feedback_cycle, self.slaves, self.pdo_feedback_commands)
+            self.pdo_feedback_target_velocities = self._sent_target_velocities
+            self.standstill.observe(
+                self.pdo_feedback_cycle, self.slaves, self.pdo_feedback_commands,
+                observed_at=self.pdo_feedback_time, cycle_time=self.cycle_time,
+            )
         else:
             self._invalidate_pdo_feedback()
         return result

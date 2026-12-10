@@ -149,6 +149,9 @@ def input_matches(feedback, conditions):
     return True
 
 
+STATIONARY_FEEDBACK_SECONDS = .10
+
+
 class Sequence:
     def __init__(self, client, feedback, config, points, report=print, *, manual=False):
         self.client, self.feedback = client, feedback
@@ -178,12 +181,22 @@ class Sequence:
                 raise RuntimeError("Fault detected during sequence")
         return serial, value
 
-    def wait(self, predicate, after, timeout, *, cleanup=False):
+    def wait(self, predicate, after, timeout, *, cleanup=False, stable_for=0.0):
         deadline = time.monotonic() + timeout
+        first_match = None
+        last_serial = after
         while time.monotonic() < deadline:
             serial, value = self.checkpoint(cleanup=cleanup)
-            if serial > after and value.get("process_data_valid") and predicate(value):
-                return value
+            if serial > last_serial:
+                last_serial = serial
+                if value.get("process_data_valid") and predicate(value):
+                    now = time.monotonic()
+                    if first_match is None:
+                        first_match = now
+                    if now - first_match >= stable_for:
+                        return value
+                else:
+                    first_match = None
             time.sleep(0.02)
         raise TimeoutError(f"Condition timeout: {self.step}")
 
@@ -220,8 +233,9 @@ class Sequence:
                     self.monitor_after = after
                 self.wait(lambda f: all(abs(f["actual_positions"][a] - p) <= c["position_tolerance"]
                     and abs(f["target_positions"][a] - p) <= c["position_tolerance"]
-                    and f["statuswords"][a] & (1 << 10) and not f["statuswords"][a] & (1 << 8)
-                    for a, p in zip(self.axes, positions)), after, c["stage_timeout"])
+                    and f["statuswords"][a] & (1 << 10) and f["actual_velocities"][a] == 0
+                    for a, p in zip(self.axes, positions)), after, c["stage_timeout"],
+                    stable_for=STATIONARY_FEEDBACK_SECONDS)
                 self.step = output_key
                 self.report(self.step)
                 for output in c[output_key]:
@@ -246,8 +260,9 @@ class Sequence:
             try:
                 self.checkpoint(cleanup=True)
                 success(self.client.request({"cmd": "system/axes/stop", "axes": self.axes}, timeout=self.config["request_timeout"]))
-                self.wait(lambda f: all(not f["statuswords"][a] & (1 << 8) for a in self.axes),
-                          self.feedback.snapshot()[0], self.config["stage_timeout"], cleanup=True)
+                self.wait(lambda f: all(f["actual_velocities"][a] == 0 for a in self.axes),
+                          self.feedback.snapshot()[0], self.config["stage_timeout"],
+                          cleanup=True, stable_for=STATIONARY_FEEDBACK_SECONDS)
             except Exception as exc:
                 self.report(f"Stop NOT confirmed: {exc}")
                 outcome = "failed"

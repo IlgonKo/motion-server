@@ -449,6 +449,14 @@ Examples:
 {"cmd": "system/axis/mode", "axis": 0, "mode": "pp"}
 ```
 
+PP 위치 이동, PV 속도 이동, Homing 시작 및 명시적 모드 변경은 대상 축의 정지가 유효한
+PDO 피드백의 실제 속도와 위치 변동으로 확인되고 진행 중인 지령이 없을 때 접수한다.
+다축 요청은 접수 조건을 대상 전체에 적용한다. PP는 지령 접수 후 목표 도달·정지가 확인될
+때까지, PV는 Stop으로 속도 지령이 정리되고 정지가 확인될 때까지 후속 이동을 거부한다.
+운전 중 정지는 `stop`을 사용한다. `move_vel(0)`에도 동일한 접수 제한을 적용한다.
+([TD-046](tasks/td/TD-046-motion-command-standstill-admission.md),
+[TD-053](tasks/td/TD-053-pp-setpoint-handshake.md), [TD-055](tasks/td/TD-055-axis-standstill-motion-state.md))
+
 Homing은 대상 축이 이미 Operation Enabled인 상태에서 요청한다. 서버는 대상 축의
 잔여 Start=0을 먼저 전송하고 Homing 모드를 요청한다. 모든 대상 축의 실제
 Mode display(0x6061)=6을 확인한 뒤 Halt=0/Start=0 주기를 전달하고 새 Start
@@ -480,6 +488,9 @@ Stop·Disable·Drive Fault·권한 상실·연결 종료·Bus 복구 이후에�
 {"cmd": "system/axis/move_rel", "axis": 0, "distance": 10.0}
 ```
 
+PP의 `move_abs`·`move_rel` Success는 드라이브의 새 목표 접수 확인을 뜻한다.
+목표 도달은 기존 Feedback을 사용한다.
+
 속도 이동:
 
 ```json
@@ -488,7 +499,8 @@ Stop·Disable·Drive Fault·권한 상실·연결 종료·Bus 복구 이후에�
 
 `velocity` 단위는 축 설정에 따라 결정된다. Linear axis는 `mm/s`, rotary axis는 `deg/s`를 사용한다.
 `move_vel`은 linear/rotary 모두에서 사용할 수 있으며, command authority, axis enabled/fault 상태,
-motion limit, software limit와 timeout safety 계약을 따른다.
+motion limit, software limit와 timeout safety 계약을 따른다. Success는 유효한 PDO로
+목표 속도 지령을 송신했음을 뜻하며 실제 속도는 Feedback에서 확인한다.
 
 Jog:
 
@@ -500,12 +512,12 @@ Jog:
 운전 중 Jog 진입과 Jog Stop 후 이전 모드 복원은 RxPDO의 `mode_of_operation`(0x6060:00)을
 변경하여 전달하며, 해당 OD에 SDO를 중복 쓰지 않는다. 모드별 필수 PDO 필드가 없으면 거부한다.
 진입·정지·복원은 정상 cyclic 안의 상태 전이로 진행하여 TCP/Heartbeat 처리를 막지 않는다.
-다른 모드에서 Jog로 들어가려면 유효한 PDO에서 `bMoving=0`이 연속 3사이클 확인돼야 한다.
+다른 모드에서 Jog로 들어가려면 공통 정지 판정을 통과하고 진행 중인 지령이 없어야 한다.
 `jog_start` Success는 0x6061로 Jog 모드를 확인하고 운전 지령을 전송한 결과이며 목표 속도 도달을 뜻하지 않는다.
-`jog_stop`은 정지 지령을 보낸 뒤 3사이클 연속 정지를 확인하고 이전 모드를 요청한다.
-이전 모드와 그 모드에서의 3사이클 연속 정지가 모두 확인되면 Success를 반환한다.
+`jog_stop`은 정지 지령 송신 이후 실제 속도와 위치로 정지를 확인하고 이전 모드를 요청한다.
+이전 모드와 그 모드에서의 새 정지 증거가 모두 확인되면 Success를 반환한다.
 Jog 모드 진입 확인은 100 ms, 이전 모드 복원 확인은 250 ms까지 기다린다.
-정지 중 감속 진행이 100 ms 이상 확인되지 않아도 `TIMEOUT` Fail이다.
+정지 중 감속 진행이 100 ms 이상 확인되지 않으면 `TIMEOUT` Fail이다. 속도 0이 처음 보고되면 위치 안정성을 확인할 관측 시간을 추가한다.
 시간 초과 시 정지 지령은 유지하며 자동 Disable/Enable/Fault Reset은 하지 않는다.
 
 Start 준비 중 Stop은 미실행 Start를 취소한다. Stop/복원 중 Start와 진입 준비 중 추가 Start는

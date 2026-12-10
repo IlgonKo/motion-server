@@ -172,6 +172,27 @@ def handle_command(command_name, message, runtime, state, client):
     from motion_server.handlers.command.jog import (
         cancel_all_jog_transitions, cancel_jog_transition,
     )
+    pending_motion = state.get("_pending_motion", {})
+    if pending_motion:
+        from motion_server.control.motion_admission import cancel_motion_operations
+        if command_name in {"system/server/restart", "system/bus/reconnect", "system/axis/restart"}:
+            cancel_motion_operations(runtime, state, range(len(runtime.slaves)), "session_recovery")
+        elif command_name.startswith(("system/axis/", "system/axes/")) and command_name.rsplit("/", 1)[-1] in {
+            "enable", "home", "mode", "move_abs", "move_rel", "move_vel", "trajectory",
+            "jog_start", "profile", "manualCW", "fault_reset",
+        }:
+            axes = selected_axes(message, runtime, command_name)
+            if any(axis in pending_motion for axis in axes):
+                raise OperationConflictException(command_name, "axis_motion_pending")
+        elif command_name == "system/axis/param_write" and message.get("index") in {
+            0x6040, 0x6060, 0x607A, 0x6081, 0x60FF,
+        }:
+            if any(axis in pending_motion for axis in selected_axes(message, runtime, command_name)):
+                raise OperationConflictException(command_name, "axis_motion_pending")
+    if command_name == "system/axis/jog_start":
+        axes = selected_axes(message, runtime, command_name)
+        if any(axis in state.get("_motion_reservations", {}) for axis in axes):
+            raise OperationConflictException(command_name, "axis_motion_active")
     pending = state.get("_jog_transitions", {})
     if pending:
         if command_name in {"system/server/restart", "system/bus/reconnect"}:

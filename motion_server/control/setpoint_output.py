@@ -1,32 +1,14 @@
 from motion_server.control.pdo_contract import require_pdo_fields_for_mode
 from motion_server.device_manager.profile_access import axis_device_profile
-from motion_server.app.cycle import exchange
-from motion_server.device_manager.axis_diagnostics import diagnostics_summary
 from motion_server.control.axis_operations import (
-    configure_motion_mode,
     faulted_axes,
-    hold_axis_at_actual_position,
     hold_faulted_axes,
     reject_if_any_axis_disabled,
-    update_motion_mode_summary,
 )
+from motion_server.control.drive_mode_transition import DriveModeTransition
+from motion_server.control.motion_admission import require_motion_idle
 from motion_server.api import require_int32
 from motion_server.failure import InvalidStateException, LimitViolationException
-
-
-def command_profile_positions(runtime, target_positions, axis_indices):
-    for axis_index in axis_indices:
-        require_pdo_fields_for_mode(runtime, "pp", axis_index)
-        target_position = target_positions[axis_index]
-        slave = runtime.slaves[axis_index]
-        profile = axis_device_profile(runtime, axis_index)
-        slave.rxpdo.mode_of_operation = profile.PROFILE_POSITION_MODE
-        slave.rxpdo.target_position = require_int32(
-            target_position,
-            f"axis {axis_index} target_position",
-        )
-
-    pp_setpoint_handshake(runtime, axis_indices)
 
 
 def command_profile_velocities(
@@ -56,26 +38,15 @@ def command_profile_velocities(
         require_pdo_fields_for_mode(runtime, "pv", axis_index)
 
     reject_if_velocity_limits_exceeded(runtime, state, axis_indices, velocities)
+    require_motion_idle(runtime, state, axis_indices, command)
 
-    for axis_index, velocity in zip(axis_indices, velocities):
-        slave = runtime.slaves[axis_index]
-        target_velocity = require_int32(
-            velocity,
-            f"axis {axis_index} target_velocity",
-        )
-        slave.rxpdo.target_velocity = target_velocity
-        if state["motion_modes"][axis_index] != "pv":
-            hold_axis_at_actual_position(runtime, state, axis_index)
-            configure_motion_mode(runtime, "pv", axis_index)
-            state["motion_modes"][axis_index] = "pv"
-        profile = axis_device_profile(runtime, axis_index)
-        slave.rxpdo.mode_of_operation = profile.PROFILE_VELOCITY_MODE
-        slave.rxpdo.target_velocity = target_velocity
-        slave.rxpdo.controlword = 0x000F
-        runtime.sync_velocity_command(axis_index, velocity)
-
-    update_motion_mode_summary(state)
-    exchange(runtime, cycles=2)
+    targets = {
+        axis: require_int32(velocity, f"axis {axis} target_velocity")
+        for axis, velocity in zip(axis_indices, velocities)
+    }
+    return DriveModeTransition(
+        runtime, state, axis_indices, "pv", command, client, velocities=targets,
+    ).start()
 
 
 def reject_if_velocity_limits_exceeded(runtime, state, axis_indices, velocities):
@@ -95,77 +66,6 @@ def reject_if_velocity_limits_exceeded(runtime, state, axis_indices, velocities)
                 minimum=-drive_limit,
                 maximum=drive_limit,
             )
-
-
-def pp_setpoint_handshake(runtime, axis_indices):
-    for axis_index in axis_indices:
-        profile = axis_device_profile(runtime, axis_index)
-        runtime.slaves[axis_index].rxpdo.controlword = profile.PP_BASE_CONTROLWORD
-    ack_cleared_before = wait_pp_setpoint_ack(
-        runtime,
-        axis_indices,
-        expected=False,
-        max_cycles=max(
-            axis_device_profile(runtime, index).PP_HANDSHAKE_MAX_CYCLES
-            for index in axis_indices
-        ),
-    )
-
-    for axis_index in axis_indices:
-        profile = axis_device_profile(runtime, axis_index)
-        runtime.slaves[axis_index].rxpdo.controlword = profile.PP_NEW_SETPOINT_CONTROLWORD
-    ack_set = wait_pp_setpoint_ack(
-        runtime,
-        axis_indices,
-        expected=True,
-        max_cycles=max(
-            axis_device_profile(runtime, index).PP_HANDSHAKE_MAX_CYCLES
-            for index in axis_indices
-        ),
-    )
-
-    for axis_index in axis_indices:
-        profile = axis_device_profile(runtime, axis_index)
-        runtime.slaves[axis_index].rxpdo.controlword = profile.PP_BASE_CONTROLWORD
-    ack_cleared_after = wait_pp_setpoint_ack(
-        runtime,
-        axis_indices,
-        expected=False,
-        max_cycles=max(
-            axis_device_profile(runtime, index).PP_HANDSHAKE_MAX_CYCLES
-            for index in axis_indices
-        ),
-    )
-
-    if not (ack_cleared_before and ack_set and ack_cleared_after):
-        diagnostics = diagnostics_summary(runtime, axis_indices)
-        message = (
-            "PP set-point handshake did not complete cleanly. "
-            f"axes={axis_indices} "
-            f"ack_cleared_before={ack_cleared_before} "
-            f"ack_set={ack_set} "
-            f"ack_cleared_after={ack_cleared_after} "
-            f"statuswords={[f'0x{runtime.slaves[index].txpdo.statusword:04X}' for index in axis_indices]} "
-            f"diagnostics={diagnostics}"
-        )
-        print(message, flush=True)
-        raise RuntimeError(message)
-
-
-def wait_pp_setpoint_ack(runtime, axis_indices, expected, max_cycles):
-    for _ in range(max_cycles):
-        exchange(runtime)
-        if all(
-            bool(
-                runtime.slaves[axis_index].txpdo.statusword
-                & axis_device_profile(runtime, axis_index).PP_SETPOINT_ACK_MASK
-            )
-            == expected
-            for axis_index in axis_indices
-        ):
-            return True
-
-    return False
 
 
 def command_csp_positions(runtime, target_positions, axis_indices):

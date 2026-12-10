@@ -5,6 +5,8 @@ from motion_server.control.axis_units import (
     axis_position_drive_to_api,
     motion_limits_drive_to_api,
 )
+from motion_server.control.drive_mode_transition import DriveModeTransition
+from motion_server.control.motion_admission import require_motion_idle
 from motion_server.control.pdo_contract import require_pdo_fields_for_mode
 from motion_server.device_manager.profile_access import (
     axis_device_profile,
@@ -12,11 +14,7 @@ from motion_server.device_manager.profile_access import (
 )
 from motion_server.control.axis_operations import (
     axis_count,
-    configure_motion_mode,
-    hold_axis_at_actual_position,
-    mode_code,
     reject_if_pv_not_allowed,
-    update_motion_mode_summary,
 )
 from motion_server.api import (
     public_command_name,
@@ -520,8 +518,7 @@ def set_mode(message, runtime, state, client=None):
             return
         axis_indices = [axis_index]
 
-    if all(state["motion_modes"][axis_index] == requested_mode for axis_index in axis_indices):
-        return
+    require_motion_idle(runtime, state, axis_indices, command)
 
     if requested_mode == "pv" and reject_if_pv_not_allowed(
         state,
@@ -542,44 +539,4 @@ def set_mode(message, runtime, state, client=None):
         reject_command(client, command, error_message)
         return
 
-    for axis_index in axis_indices:
-        hold_axis_at_actual_position(runtime, state, axis_index)
-    runtime.set_target_positions(state["target_positions"])
-
-    changed_axes = []
-    failed = []
-    for axis_index in axis_indices:
-        previous_mode = state["motion_modes"][axis_index]
-        try:
-            configure_motion_mode(runtime, requested_mode, axis_index)
-        except Exception as exc:
-            failed.append((axis_index, exc))
-            previous_code = mode_code(runtime, previous_mode, axis_index)
-            runtime.slaves[axis_index].rxpdo.mode_of_operation = previous_code
-            runtime.logger.status(
-                "Motion mode change failed "
-                f"axis={axis_index} requested={requested_mode.upper()} "
-                f"previous={previous_mode.upper()} error={exc}",
-            )
-            continue
-
-        state["motion_modes"][axis_index] = requested_mode
-        changed_axes.append(axis_index)
-
-    if failed:
-        message_text = "; ".join(
-            f"axis {axis_index}: {exc}"
-            for axis_index, exc in failed
-        )
-        reject_command(
-            client,
-            command,
-            f"Motion mode change failed: {message_text}",
-        )
-
-    update_motion_mode_summary(state)
-    if changed_axes:
-        runtime.logger.status(
-            f"Motion mode changed axes={changed_axes} "
-            f"to {requested_mode.upper()} modes={state['motion_modes']}",
-        )
+    return DriveModeTransition(runtime, state, axis_indices, requested_mode, command, client).start()

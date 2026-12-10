@@ -25,7 +25,7 @@ class DriveFaultResponseTest(unittest.TestCase):
                 has_field=lambda field: True,
             ),
             txpdo=SimpleNamespace(statusword=8 if i == 0 else 0x27,
-                                  actual_position=10.0 + i,
+                                  actual_position=10.0 + i, actual_velocity=0,
                                   mode_of_operation_display=profile.mode_code(mode)),
         ) for i in range(2)]
         generators = [CspTrajectoryGenerator() for _ in slaves]
@@ -135,15 +135,17 @@ class DriveFaultResponseTest(unittest.TestCase):
         runtime, state, _ = self.make_runtime("jog")
         state["jog_previous_modes"][0] = "pv"
         hold_faulted_axes(runtime, state)
-        runtime.standstill = StandstillFeedback(len(runtime.slaves))
+        clock = [0.0]
+        runtime.standstill = StandstillFeedback(len(runtime.slaves), clock=lambda: clock[0])
         message = {"cmd": "system/axis/jog_stop", "axis": 0}
         with self.assertRaises(InvalidStateException):
             stop_jog(message, runtime, state, None)
         runtime.slaves[0].txpdo.mode_of_operation_display = 3
         output = tuple((slave.rxpdo.mode_of_operation, slave.rxpdo.controlword)
                        for slave in runtime.slaves)
-        for cycle in range(1, 4):
-            runtime.standstill.observe(cycle, runtime.slaves, output)
+        for cycle in range(1, 12):
+            clock[0] = cycle * .01
+            runtime.standstill.observe(cycle, runtime.slaves, output, observed_at=clock[0], cycle_time=.01)
         self.assertEqual(stop_jog(message, runtime, state, None), {})
         self.assertEqual(state["motion_modes"][0], "pv")
         self.assertEqual(runtime.slaves[0].rxpdo.controlword, 7)

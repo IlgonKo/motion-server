@@ -5,11 +5,12 @@ from dataclasses import dataclass
 
 from motion_server.api import public_command_name, selected_single_axis
 from motion_server.api.deferred import DeferredResponse
-from motion_server.app.standstill import MOVING_STATUSWORD_BIT
+from motion_server.app.standstill import STANDSTILL_VELOCITY_COUNTS, STANDSTILL_WINDOW
 from motion_server.control.axis_operations import (
     clear_axis_velocity_command, disabled_operation_axes,
     hold_axis_at_actual_position, update_motion_mode_summary,
 )
+from motion_server.control.motion_admission import require_motion_idle
 from motion_server.control.pdo_contract import require_pdo_fields_for_mode
 from motion_server.device_manager.profile_access import axis_device_profile
 from motion_server.failure import (
@@ -74,24 +75,8 @@ class JogTransition:
     error: object = None
     complete: bool = False
 
-    def _log_phase(self, next_phase, now):
-        message = (
-            f"Jog phase timing: axis={self.axis} request_id={self.request_id!r} "
-            f"from={self.phase} to={next_phase}"
-        )
-        issued_at = getattr(self, "issued_at", None)
-        if issued_at is not None:
-            message += f" phase_elapsed_ms={(now - issued_at) * 1000:.1f}"
-            if self.first_tx_at is not None:
-                message += (
-                    f" first_tx_ms={(self.first_tx_at - issued_at) * 1000:.1f}"
-                    f" observed_after_tx_ms={(self.runtime.pdo_feedback_time - self.first_tx_at) * 1000:.1f}"
-                )
-        self.runtime.logger.status(message)
-
     def arm(self, phase):
         now = time.monotonic()
-        self._log_phase(phase, now)
         self.phase = phase
         self.issued_at = now
         self.after_cycle = self.runtime.pdo_command_boundary
@@ -102,13 +87,10 @@ class JogTransition:
         self.last_matching_feedback_at = now
         self.deadline = None
         self.mode_confirmed = False
-        self.restore_moving = bool(int(slave.txpdo.statusword) & MOVING_STATUSWORD_BIT)
-        self.progress_speed = (
-            abs(float(slave.txpdo.actual_velocity))
-            if int(slave.txpdo.statusword) & MOVING_STATUSWORD_BIT else None
-        )
+        speed = abs(float(slave.txpdo.actual_velocity))
+        self.progress_speed = speed if math.isfinite(speed) and speed > STANDSTILL_VELOCITY_COUNTS else None
         self.progress_at = self.issued_at
-        self.stationary_sample_seen = False
+        self.stationary_deadline = 0.0
 
     def cancel(self):
         if _operations(self.state).get(self.axis) is self:
@@ -140,23 +122,22 @@ class JogTransition:
         return slave
 
     def _check_stop_deadline(self, now, operation):
-        if now >= self.progress_at + STOP_PROGRESS_TIMEOUT:
+        if now >= max(self.progress_at + STOP_PROGRESS_TIMEOUT, self.stationary_deadline):
             raise OperationTimeoutException(operation, STOP_PROGRESS_TIMEOUT)
 
     def _wait_for_standstill(self, slave, now, operation):
         self._check_stop_deadline(now, operation)
-        if int(slave.txpdo.statusword) & MOVING_STATUSWORD_BIT:
-            speed = abs(float(slave.txpdo.actual_velocity))
-            if not math.isfinite(speed):
-                raise InvalidStateException(self.command, "invalid_velocity_feedback")
+        speed = abs(float(slave.txpdo.actual_velocity))
+        if not math.isfinite(speed):
+            raise InvalidStateException(self.command, "invalid_velocity_feedback")
+        if speed > STANDSTILL_VELOCITY_COUNTS:
             if self.progress_speed is None or speed < self.progress_speed:
                 self.progress_speed = speed
                 self.progress_at = now
-        elif not self.stationary_sample_seen:
+        elif not self.stationary_deadline:
             # Reaching the first stationary sample is progress. Allow time
             # for its confirmation without repeatedly extending on flicker.
-            self.stationary_sample_seen = True
-            self.progress_at = now
+            self.stationary_deadline = now + STANDSTILL_WINDOW + STOP_PROGRESS_TIMEOUT
 
     def _standstill_confirmed(self):
         return self.runtime.standstill.confirmed(
@@ -232,14 +213,6 @@ class JogTransition:
                 self.arm("restoring")
                 return None
             if self.phase == "restoring":
-                moving = bool(int(slave.txpdo.statusword) & MOVING_STATUSWORD_BIT)
-                if moving != self.restore_moving:
-                    self.restore_moving = moving
-                    self.runtime.logger.status(
-                        f"Jog restore moving changed: axis={self.axis} request_id={self.request_id!r} "
-                        f"moving={moving} mode_display={mode} "
-                        f"observed_after_tx_ms={(self.runtime.pdo_feedback_time - self.first_tx_at) * 1000:.1f}"
-                    )
                 if mode != self.expected[0]:
                     if self.mode_confirmed:
                         self._check_stop_deadline(now, "jog_restore_standstill")
@@ -249,7 +222,7 @@ class JogTransition:
                     self.progress_at = now
                     self.runtime.logger.status(
                         f"Jog restore mode confirmed: axis={self.axis} request_id={self.request_id!r} "
-                        f"mode_display={mode} moving={moving} "
+                        f"mode_display={mode} "
                         f"observed_after_tx_ms={(self.runtime.pdo_feedback_time - self.first_tx_at) * 1000:.1f}"
                     )
                 if not self._standstill_confirmed():
@@ -290,7 +263,6 @@ class JogTransition:
             raise
 
     def finish(self):
-        self._log_phase("jogging" if self.phase == "starting" else "ready", time.monotonic())
         self.complete = True
         if _operations(self.state).get(self.axis) is self:
             del _operations(self.state)[self.axis]
@@ -319,9 +291,8 @@ def start_jog(message, runtime, state, client):
         and int(slave.rxpdo.mode_of_operation) == jog_mode
         and int(slave.txpdo.mode_of_operation_display) == jog_mode
     )
-    if not already_in_jog:
-        if not runtime.standstill.confirmed(axis):
-            raise InvalidStateException(command, "axis_standstill_unconfirmed")
+    if not already_in_jog or not int(slave.rxpdo.controlword) & 0x0030:
+        require_motion_idle(runtime, state, [axis], command)
         if int(slave.txpdo.mode_of_operation_display) != int(slave.rxpdo.mode_of_operation):
             raise InvalidStateException(command, "axis_mode_unconfirmed")
     _require_mapping(runtime, "jog", axis)

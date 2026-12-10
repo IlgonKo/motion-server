@@ -46,6 +46,7 @@ from motion_server.app.startup_logging import (
 from motion_server.handlers.command.trajectory import (
     update_active as update_active_trajectory,
 )
+from motion_server.control.motion_admission import update_motion_reservations
 from motion_server.control.axis_operations import (
     actual_positions,
     hold_faulted_axes,
@@ -248,6 +249,7 @@ def run_server_loop(
         dc_phase_lock.update(getattr(runtime, "last_tx_dc_time_ns", None), cycle_stats)
         record_pre_log_snapshot(runtime, state, cycle_stats)
         hold_faulted_axes(runtime, state)
+        update_motion_reservations(runtime, state)
         update_homing_state(runtime, state)
         process_pending_authority_release(runtime, state)
         log_csp_command_step_anomalies(runtime, state)

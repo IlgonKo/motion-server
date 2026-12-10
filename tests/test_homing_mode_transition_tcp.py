@@ -79,7 +79,9 @@ PYSOEM_DC_ENABLED=0
                     self.assertTrue(request("system/server/status")["initialized"])
                     request("system/authority/request")
                     request("system/axis/enable", axis=0)
+                    time.sleep(.14)
                     request("system/axis/mode", axis=0, mode="pv")
+                    time.sleep(.14)
                     with concurrent.futures.ThreadPoolExecutor(1) as executor:
                         pending = executor.submit(client.request, {
                             "cmd": "system/axis/home", "axis": 0})

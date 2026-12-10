@@ -5,6 +5,7 @@ from motion_server.app.recovery import restart_axis_runtime
 from device.capabilities import DeviceCapability
 
 from motion_server.handlers.command.homing import finish_homing
+from motion_server.control.motion_admission import cancel_motion_operations
 from motion_server.app.cycle import exchange
 from motion_server.handlers.status import axes_status_message
 from motion_server.control.axis_operations import (
@@ -68,6 +69,7 @@ def stop_axis_motion(runtime, state, axis_index, *, disabling=False):
 
 
 def stop_motion_axes(runtime, state, axes):
+    cancel_motion_operations(runtime, state, axes, "axis_stop", reserve_stop=True)
     result = collect_target_results(
         axes,
         lambda axis_index: stop_axis_motion(runtime, state, axis_index),
@@ -94,6 +96,7 @@ def disable_axis_motion(runtime, state, axis_index):
 
 
 def disable_motion_axes(runtime, state, axes):
+    cancel_motion_operations(runtime, state, axes, "axis_disabled", reserve_stop=True)
     result = collect_target_results(
         axes,
         lambda axis_index: disable_axis_motion(runtime, state, axis_index),
@@ -108,11 +111,12 @@ def stop_system(message, runtime, state):
         print(f"Ignored unsupported system/stop mode: {mode}", flush=True)
         return
 
+    axes = list(range(axis_count(runtime)))
+    cancel_motion_operations(runtime, state, axes, "axis_stop")
     if state.get("homing", {}).get("active"):
         finish_homing(runtime, state, "stopped", "Homing stopped by system/stop.")
 
     state["trajectory"] = inactive_trajectory_state("system_stop")
-    axes = list(range(axis_count(runtime)))
     result = stop_motion_axes(runtime, state, axes)
 
     runtime.logger.status(
@@ -129,6 +133,7 @@ def stop_axes(message, runtime, state, client):
     except Exception as exc:
         raise_operation_rejected(client, command, str(exc))
         return
+    cancel_motion_operations(runtime, state, axes, "axis_stop")
     if state.get("homing", {}).get("active"):
         finish_homing(runtime, state, "stopped", "Homing stopped by axis/stop.")
 

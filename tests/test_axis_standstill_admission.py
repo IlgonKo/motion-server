@@ -1,0 +1,121 @@
+import unittest
+from types import SimpleNamespace
+
+from motion_server.app.standstill import StandstillFeedback
+from motion_server.control.motion_admission import (
+    require_motion_idle,
+    reserve_motion,
+    update_motion_reservations,
+)
+from motion_server.failure import OperationConflictException
+
+
+class AxisStandstillAdmissionTest(unittest.TestCase):
+    def setUp(self):
+        self.now = 0.0
+        self.cycle = 0
+        profile = SimpleNamespace(PROFILE_POSITION_MODE=1, PP_BASE_CONTROLWORD=15)
+        self.axis = SimpleNamespace(
+            device_profile=profile,
+            rxpdo=SimpleNamespace(controlword=15, target_velocity=0),
+            txpdo=SimpleNamespace(mode_of_operation_display=1, statusword=0,
+                                  actual_position=0, actual_velocity=0),
+        )
+        self.standstill = StandstillFeedback(1, clock=lambda: self.now)
+        self.runtime = SimpleNamespace(
+            slaves=[self.axis],
+            standstill=self.standstill,
+            pdo_feedback_valid=True,
+            pdo_command_boundary=0,
+            axis_position_counts_per_api_unit=lambda axis: 1000,
+        )
+        self.state = {"motion_modes": ["pp"]}
+
+    def sample(self, *, position=0, velocity=0, mode=1, bits=0, word=15, elapsed=.010):
+        self.now += elapsed
+        self.cycle += 1
+        txpdo = self.axis.txpdo
+        txpdo.actual_position = position
+        txpdo.actual_velocity = velocity
+        txpdo.mode_of_operation_display = mode
+        txpdo.statusword = bits
+        commands = ((mode, word),)
+        self.runtime.pdo_feedback_commands = commands
+        self.runtime.pdo_command_boundary = self.runtime.pdo_feedback_cycle = self.cycle
+        self.standstill.observe(self.cycle, [self.axis], commands,
+                               observed_at=self.now, cycle_time=.010)
+
+    def window(self, **feedback):
+        for _ in range(11):
+            self.sample(**feedback)
+
+    def assert_held(self):
+        update_motion_reservations(self.runtime, self.state)
+        with self.assertRaises(OperationConflictException):
+            require_motion_idle(self.runtime, self.state, [0], "test")
+
+    def test_stop_uses_position_and_velocity_independently_of_mode_and_statusword(self):
+        for mode in (1, 3, -3, 6, 8):
+            self.window(mode=mode, velocity=2, bits=1 << 10)
+            self.assertFalse(self.standstill.confirmed(0), mode)
+            for count in range(11):
+                self.sample(mode=mode, position=count // 2)
+            self.assertFalse(self.standstill.confirmed(0), mode)
+            self.window(mode=mode, position=5, bits=1 << 8)
+            self.assertTrue(self.standstill.confirmed(0, mode=mode), mode)
+
+    def test_invalid_stale_and_changed_outputs_cannot_share_a_stationary_window(self):
+        self.window()
+        self.assertTrue(self.standstill.confirmed(0))
+        self.now += .060
+        self.assertFalse(self.standstill.confirmed(0))
+        self.sample()
+        self.assertFalse(self.standstill.confirmed(0))
+        self.window()
+        self.standstill.invalidate(self.cycle)
+        self.assertFalse(self.standstill.confirmed(0))
+        for _ in range(10):
+            self.sample()
+        self.sample(word=0x10F)
+        self.assertFalse(self.standstill.confirmed(0))
+        for _ in range(10):
+            self.sample(word=0x10F)
+        self.assertTrue(self.standstill.confirmed(0))
+
+    def test_servo_on_can_use_valid_stationary_history(self):
+        self.window(word=7)
+        self.sample(word=15)
+        self.assertTrue(self.standstill.confirmed(0))
+
+    def test_pp_unlocks_only_after_acknowledged_target_and_fresh_stationary_feedback(self):
+        reached = 1 << 10
+        self.window(position=2000, bits=reached)
+        reserve_motion(self.runtime, self.state, 0, position=2000)
+        self.window(position=2000, bits=reached)
+        self.assert_held()
+        reserve_motion(self.runtime, self.state, 0, position=2000, pp_acknowledged=True)
+        self.assert_held()
+        self.window(position=1500, bits=reached)
+        self.assert_held()
+        self.window(position=1994)
+        self.assert_held()
+        self.window(position=1994, bits=reached, velocity=2)
+        self.assert_held()
+        self.window(position=1994, bits=reached)
+        update_motion_reservations(self.runtime, self.state)
+        require_motion_idle(self.runtime, self.state, [0], "test")
+
+    def test_stationary_pv_and_csp_commands_can_still_be_active(self):
+        self.state["motion_modes"][0] = "pv"
+        self.window(mode=3)
+        self.axis.rxpdo.target_velocity = 10
+        self.assert_held()
+
+        self.state["motion_modes"][0] = "csp"
+        self.window(mode=8)
+        trajectory = SimpleNamespace(timed_active=False, command_position=0.0,
+                                     target_position=100.0, command_velocity=0.0)
+        self.runtime.trajectory_generators = [trajectory]
+        self.assert_held()
+        trajectory.command_position = 100.0
+        require_motion_idle(self.runtime, self.state, [0], "test")

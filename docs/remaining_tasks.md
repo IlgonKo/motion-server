@@ -957,7 +957,7 @@ Tech Debt 상태 값은 `open`, `in_progress`, `complete`를 사용한다.
 
 - 상태: `open`
 - 우선순위: 높음
-- 진행: 2026-12-08 Jog 비동기 전이·공통 3사이클 정지 판정 및 실장비 Jog 검증 완료. PP/PV·Homing·명시적 모드 변경 접수 제한의 구현·검증은 남아 있다.
+- 진행: 2026-12-08 Jog 비동기 전이·공통 3사이클 정지 판정 및 실장비 Jog 검증 완료. PP/PV·Homing·명시적 모드 변경 접수 제한은 TD-053에서 구현했다. 수정본 혼합 X축 저속 PP·PV·Jog 인수 결과는 TD-055 참조.
 - 관련 작업: TD-037, TD-038, TD-051 / DEC-050, DEC-051, DEC-052 / [TD-053 PP ACK 비동기 전환](tasks/td/TD-053-pp-setpoint-handshake.md)
 - 요약: 운전 중 신규 모션·모드 변경의 접수를 제한하고 Jog 진입·정지·복원 대기로 TCP/Heartbeat 처리가 막히지 않도록 한다.
 - 완료 조건:
@@ -1047,9 +1047,9 @@ Tech Debt 상태 값은 `open`, `in_progress`, `complete`를 사용한다.
 
 ### TD-053 PP 핸드셰이크 비동기 전환 및 축별 ACK 진단
 
-- 상태: `open`
+- 상태: `in_progress`
 - 우선순위: 높음
-- 진행: DT Demo Sync 장애 로그·코드 대조 완료. 구현·검증 대기.
+- 진행: 혼합 실장비 PP ACK·TCP 유지와 PV 재지령 거부 확인. TD-055 수정본에서 Stop 없이 저속 PP 재접수 및 모드 전환을 확인했다.
 - 관련 작업: [TD-046 접수 제한 및 Jog 상태 전이](tasks/td/TD-046-motion-command-standstill-admission.md), TD-051, TD-052
 - 요약: PP ACK 대기를 정상 PDO 주기로 옮기고, TD-046의 정지 접수 제한과 PV·모드 변경의 고정 대기 정리를 연계한다.
 - 완료 조건:
@@ -1060,7 +1060,7 @@ Tech Debt 상태 값은 `open`, `in_progress`, `complete`를 사용한다.
 
 ### TD-054 Jog 단계 시간 측정 로그 제거
 
-- 상태: `open`
+- 상태: `complete`
 - 우선순위: 낮음
 - 관련 작업: TD-046
 - 요약: Jog 전이 시간 측정용 `Jog phase timing` 로그를 제거한다.
@@ -1068,3 +1068,16 @@ Tech Debt 상태 값은 `open`, `in_progress`, `complete`를 사용한다.
   - 일반 Jog와 두 축 Sync Jog Stop에서 해당 로그가 출력되지 않는다.
   - 기존 Jog 상태 전이, 요청 응답, 타임아웃·실패 진단을 검증한다.
 - 상세: [TD-054 기술 명세](tasks/td/TD-054-jog-phase-timing-log-cleanup.md)
+
+### TD-055 축 공통 정지 판정 및 모드별 후속 명령 접수
+
+- 상태: `complete`
+- 우선순위: 높음
+- 관련 작업: TD-046, TD-053
+- 요약: 실제 속도·위치에 기반한 공통 정지 증거와 모드별 지령 상태를 조합해 저속 이동과 후속 지령 접수를 구분한다.
+- 진행: 격리 Python 회귀 688건 통과(6건 스킵). 수정본 실축·Soft ESC 혼합 시험에서 저속 PP 재접수, PV Stop·모드 전환 및 Jog 복원 확인.
+- 완료 조건:
+  - 유효 PDO와 실제 송신 경계를 검증하고 순간 속도 0·드리프트로 인한 오판을 방지한다.
+  - PP/PV·Jog·Homing·CSP 접수와 기존 취소·복구 경계가 회귀를 통과한다.
+  - 실제·가상 혼합 환경에서 저속 PP 재접수, 모드 변경 및 Jog 복원을 검증한다.
+- 상세: [TD-055 기술 명세](tasks/td/TD-055-axis-standstill-motion-state.md)

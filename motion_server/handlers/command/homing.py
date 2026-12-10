@@ -2,6 +2,7 @@ import time
 
 from motion_server.device_manager.profile_access import axis_device_profile
 from motion_server.app.cycle import exchange
+from motion_server.control.motion_admission import require_motion_idle
 from motion_server.api.encoder import public_homing_state
 from motion_server.control.axis_operations import (
     axis_count,
@@ -133,6 +134,7 @@ def start_homing(message, runtime, state, client):
         state["homing"]["message"] = f"Axis operation is disabled: {disabled_axes}"
         raise InvalidStateException(command, "axis_disabled")
 
+    require_motion_idle(runtime, state, axis_indices, command)
     original_modes = {
         axis_index: state["motion_modes"][axis_index]
         for axis_index in axis_indices

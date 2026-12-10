@@ -25,7 +25,7 @@ class FakeClient:
         self.requests = []
         self.queue = queue.Queue()
         self.value = {"process_data_valid": True, "actual_positions": [0., 0., 0.],
-                      "target_positions": [0., 0., 0.], "statuswords": [1024]*3,
+                      "target_positions": [0., 0., 0.], "actual_velocities": [0.] * 3, "statuswords": [1024]*3,
                       "command_authority": {"owned_by_this_client": True}, "server_health": {"fault_count": 0},
                       "io": {"devices": [{"id": "io0", "modules": [
                           {"slot": 3, "inputs": {"digital": [True]}},
@@ -66,7 +66,7 @@ class FakeClient:
 class PickPlaceTests(unittest.TestCase):
     def setUp(self):
         self.config = load_json(EXAMPLE / "sequence.json")
-        self.config.update(stage_timeout=.15, input_timeout=.15, feedback_timeout=.1)
+        self.config.update(stage_timeout=.30, input_timeout=.15, feedback_timeout=.1)
         self.client = FakeClient()
         self.feedback = Feedback(self.client)
         self.feedback.start()

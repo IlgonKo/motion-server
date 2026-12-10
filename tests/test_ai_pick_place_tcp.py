@@ -102,6 +102,9 @@ MotionServerApplication.from_source(ConfigurationSource(project_root=Path(sys.ar
                     if time.monotonic() >= deadline:
                         self.fail(f"Homing cleanup timeout: {status}")
                     time.sleep(.01)
+            # Commissioning has restored the last PP mode. Allow a fresh
+            # standstill window before a sequence client takes over.
+            time.sleep(.13)
             self.config = load_json(ROOT / "reference_clients/python/examples/pick_place/sequence.json")
             self.config.update(stage_timeout=5, input_timeout=.3, feedback_timeout=1, port=self.port)
             self.config["pick"]["positions"] = {"X": .5, "Y": .6, "Z": .7}

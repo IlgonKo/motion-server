@@ -8,14 +8,15 @@ from motion_server.control.axis_operations import (
     axis_count,
     disabled_operation_axes,
     faulted_axes,
-    hold_axis_at_actual_position,
     hold_faulted_axes,
 )
 from motion_server.control.setpoint_output import (
     command_csp_positions,
-    command_profile_positions,
     command_profile_velocities,
 )
+from motion_server.control.motion_admission import require_motion_idle, reserve_motion
+from motion_server.control.pdo_contract import require_pdo_fields_for_mode
+from motion_server.control.pp_handshake import PpHandshake
 from motion_server.api import (
     public_command_name,
     raise_operation_rejected,
@@ -23,7 +24,7 @@ from motion_server.api import (
     require_uint32,
     selected_axes,
 )
-from motion_server.failure import InvalidStateException
+from motion_server.failure import InvalidStateException, OperationConflictException
 
 
 def unreferenced_axes(runtime, axes):
@@ -35,80 +36,54 @@ def unreferenced_axes(runtime, axes):
     ]
 
 
-def command_position_axes(runtime, state, axes, positions, command_name, client=None):
+def command_position_axes(message, runtime, state, axes, positions, client):
+    command = public_command_name(message)
     faults = faulted_axes(runtime)
     if faults:
         hold_faulted_axes(runtime, state)
         runtime.sync_trajectory_to_actual_positions()
-        print(
-            f"Ignored {command_name} because at least one drive is faulted. "
-            f"faulted_axes={faults} "
-            f"statuswords={[f'0x{slave.txpdo.statusword:04X}' for slave in runtime.slaves]}",
-            flush=True,
-        )
-        raise InvalidStateException(command_name, "axis_fault")
+        raise InvalidStateException(command, "axis_fault")
 
-    disabled_axes = disabled_operation_axes(runtime, axes)
-    if disabled_axes:
-        message_text = (
-            "Axis operation is disabled. "
-            f"disabled_axes={disabled_axes} "
-            f"statuswords={[f'0x{runtime.slaves[index].txpdo.statusword:04X}' for index in disabled_axes]}"
-        )
-        if client is not None:
-            raise_operation_rejected(client, command_name, message_text)
-        print(f"Ignored {command_name}: {message_text}", flush=True)
-        return
+    if disabled_operation_axes(runtime, axes):
+        raise InvalidStateException(command, "axis_disabled")
 
-    target_positions = list(state["target_positions"])
-    for axis_index in axes:
-        target_positions[axis_index] = float(positions[axis_index])
-    state["target_positions"] = target_positions
+    pp_axes = [axis for axis in axes if state["motion_modes"][axis] == "pp"]
+    csp_axes = [axis for axis in axes if state["motion_modes"][axis] == "csp"]
+    if len(pp_axes) + len(csp_axes) != len(axes):
+        raise InvalidStateException(command, "axis_position_mode_required")
+    pending = state.get("_pending_motion", {})
+    if any(axis in pending for axis in csp_axes):
+        raise OperationConflictException(command, "axis_motion_active")
+    if pp_axes:
+        require_motion_idle(runtime, state, pp_axes, command)
+        for axis in pp_axes:
+            require_pdo_fields_for_mode(runtime, "pp", axis)
+            slave = runtime.slaves[axis]
+            code = axis_device_profile(runtime, axis).PROFILE_POSITION_MODE
+            if int(slave.txpdo.mode_of_operation_display) != code or int(slave.rxpdo.mode_of_operation) != code:
+                raise InvalidStateException(command, "pp_mode_unconfirmed")
 
-    pp_axes = [
-        axis_index
-        for axis_index in axes
-        if state["motion_modes"][axis_index] == "pp"
-    ]
-    csp_axes = [
-        axis_index
-        for axis_index in axes
-        if state["motion_modes"][axis_index] == "csp"
-    ]
-    non_position_axes = [
-        axis_index
-        for axis_index in axes
-        if state["motion_modes"][axis_index] not in {"pp", "csp"}
-    ]
-    if non_position_axes:
-        print(
-            f"Ignored {command_name} for non-position axes. "
-            f"axes={non_position_axes} "
-            f"modes={[state['motion_modes'][axis] for axis in non_position_axes]}",
-            flush=True,
-        )
-    try:
-        if pp_axes:
-            command_profile_positions(runtime, state["target_positions"], pp_axes)
+    velocities = move_profile_velocity_values(message, runtime, state, axes)
+
+    def apply_pp():
+        apply_move_profile_velocity(runtime, velocities, pp_axes)
+        for axis in pp_axes:
+            state["target_positions"][axis] = positions[axis]
+            runtime.slaves[axis].rxpdo.target_position = positions[axis]
+            reserve_motion(runtime, state, axis, position=positions[axis])
+
+    def apply_csp():
         if csp_axes:
+            apply_move_profile_velocity(runtime, velocities, csp_axes)
+            for axis in csp_axes:
+                state["target_positions"][axis] = positions[axis]
             command_csp_positions(runtime, state["target_positions"], csp_axes)
-    except Exception as exc:
-        actual = actual_positions(runtime)
-        for axis_index in axes:
-            state["target_positions"][axis_index] = actual[axis_index]
-            hold_axis_at_actual_position(runtime, state, axis_index)
-        runtime.set_target_positions(state["target_positions"])
-        message_text = (
-            f"{command_name} failed while sending position command: {exc}"
-        )
-        if client is not None:
-            raise_operation_rejected(client, command_name, message_text)
-        print(
-            f"Ignored {command_name}: {message_text} "
-            f"axes={axes} statuswords="
-            f"{[f'0x{runtime.slaves[index].txpdo.statusword:04X}' for index in axes]}",
-            flush=True,
-        )
+
+    if pp_axes:
+        return PpHandshake(
+            runtime, state, axes, pp_axes, positions, apply_pp, apply_csp, message, client,
+        ).start()
+    apply_csp()
 
 
 def axis_velocities_from_message(message, runtime, state, command):
@@ -200,7 +175,6 @@ def move_absolute(message, runtime, state, client):
     try:
         axes = selected_axes(message, runtime, command)
         positions = axis_positions_from_message(message, runtime, state, command)
-        apply_move_profile_velocity(message, runtime, state, axes)
     except Exception as exc:
         raise_operation_rejected(client, command, str(exc))
         return
@@ -216,14 +190,13 @@ def move_absolute(message, runtime, state, client):
         print(f"Ignored {command}: {message_text}", flush=True)
         return
 
-    command_position_axes(runtime, state, axes, positions, command, client)
+    return command_position_axes(message, runtime, state, axes, positions, client)
 
 
 def move_relative(message, runtime, state, client):
     command = public_command_name(message)
     try:
         axes, distances = axis_distances_from_message(message, runtime, state, command)
-        apply_move_profile_velocity(message, runtime, state, axes)
     except Exception as exc:
         raise_operation_rejected(client, command, str(exc))
         return
@@ -234,7 +207,7 @@ def move_relative(message, runtime, state, client):
             positions[axis_index],
             f"axis {axis_index} target_position",
         )
-    command_position_axes(runtime, state, axes, positions, command, client)
+    return command_position_axes(message, runtime, state, axes, positions, client)
 
 
 def move_velocity(message, runtime, state, client):
@@ -245,12 +218,12 @@ def move_velocity(message, runtime, state, client):
         raise_operation_rejected(client, command, str(exc))
         return
 
-    command_profile_velocities(runtime, state, axes, velocities, command, client)
+    return command_profile_velocities(runtime, state, axes, velocities, command, client)
 
 
-def apply_move_profile_velocity(message, runtime, state, axes):
+def move_profile_velocity_values(message, runtime, state, axes):
     if "profile_velocity" not in message and "profile_velocities" not in message:
-        return
+        return {}
 
     if "profile_velocities" in message:
         values = [
@@ -265,16 +238,19 @@ def apply_move_profile_velocity(message, runtime, state, axes):
     else:
         values = [float(message.get("profile_velocity")) for _axis in axes]
 
-    for axis_index, profile_velocity in zip(axes, values):
-        drive_profile_velocity = axis_motion_api_to_drive(
-            state,
-            axis_index,
-            profile_velocity,
-        )
-        runtime.axis_parameters.profile_settings[axis_index][0] = drive_profile_velocity
-        slave = runtime.slaves[axis_index]
-        if slave.rxpdo.has_field("profile_velocity"):
-            slave.rxpdo.profile_velocity = require_uint32(
-                drive_profile_velocity,
-                f"axis {axis_index} profile_velocity",
-            )
+    velocities = {}
+    for axis, velocity in zip(axes, values):
+        raw = axis_motion_api_to_drive(state, axis, velocity)
+        if runtime.slaves[axis].rxpdo.has_field("profile_velocity"):
+            raw = require_uint32(raw, f"axis {axis} profile_velocity")
+        velocities[axis] = raw
+    return velocities
+
+
+def apply_move_profile_velocity(runtime, velocities, axes):
+    for axis in axes:
+        if axis in velocities:
+            runtime.axis_parameters.profile_settings[axis][0] = velocities[axis]
+            pdo = runtime.slaves[axis].rxpdo
+            if pdo.has_field("profile_velocity"):
+                pdo.profile_velocity = velocities[axis]

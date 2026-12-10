@@ -9,6 +9,7 @@ from motion_server.api.encoder import (
     success_response,
 )
 from motion_server.app.state import inactive_trajectory_state
+from motion_server.control.motion_admission import cancel_motion_operations
 from motion_server.diagnostic import (
     AUTHORITY_RELEASE_FALLBACK,
     AUTHORITY_SHUTDOWN_FAILED,
@@ -183,6 +184,7 @@ def all_axes_standstill(runtime, *, after_cycle):
 
 
 def _prepare_motion_shutdown(runtime, state, reason):
+    cancel_motion_operations(runtime, state, range(len(runtime.slaves)), "axis_stop")
     if state.get("homing", {}).get("active"):
         finish_homing(runtime, state, "stopped", f"Homing stopped by {reason}.")
     state["trajectory"] = inactive_trajectory_state(reason)

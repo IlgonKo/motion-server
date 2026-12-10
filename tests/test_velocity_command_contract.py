@@ -23,16 +23,19 @@ from configuration.models import (
     VelocityAnomalyLogConfig,
 )
 from device.cmmt.non_pdo_configuration import CMMT_NON_PDO_CONFIGURATIONS
+from motion_server.app.cycle import exchange
 from motion_server.app.startup import create_axis_runtime, refresh_axis_parameter_cache
 from motion_server.control.setpoint_output import command_profile_velocities
-from motion_server.failure import LimitViolationException
+from motion_server.control.motion_admission import update_motion_reservations
+from motion_server.failure import LimitViolationException, OperationConflictException
+from motion_server.handlers.command.axis_state import stop_motion_axes
 
 
 class VelocityCommandContractTest(unittest.TestCase):
     def test_move_vel_accepts_mixed_linear_and_rotary_axes(self):
         runtime, state = self._runtime_state()
 
-        command_profile_velocities(
+        pending = command_profile_velocities(
             runtime,
             state,
             [0, 1],
@@ -41,9 +44,46 @@ class VelocityCommandContractTest(unittest.TestCase):
             None,
         )
 
+        self.assertEqual(runtime.slaves[0].rxpdo.target_velocity, 0)
+        for _ in range(12):
+            exchange(runtime, sleep_after=False)
+            if pending.poll() is not None:
+                break
+        else:
+            self.fail("PV mode and velocity PDO were not confirmed")
+
         self.assertEqual(runtime.slaves[0].rxpdo.target_velocity, 10)
         self.assertEqual(runtime.slaves[1].rxpdo.target_velocity, 10000)
         self.assertEqual(state["motion_modes"], ["pv", "pv"])
+
+    def test_running_and_pending_pv_reject_new_commands_including_zero(self):
+        runtime, state = self._runtime_state()
+        command = "system/axis/move_vel"
+        pending = command_profile_velocities(runtime, state, [0], [8], command)
+        with self.assertRaises(OperationConflictException):
+            command_profile_velocities(runtime, state, [0], [0], command)
+        for _ in range(12):
+            exchange(runtime, sleep_after=False)
+            if pending.poll() is not None:
+                break
+        else:
+            self.fail("first PV command was not sent")
+        with self.assertRaises(OperationConflictException):
+            command_profile_velocities(runtime, state, [0, 1], [0, 50], "system/axes/move_vel")
+        self.assertEqual([slave.rxpdo.target_velocity for slave in runtime.slaves], [8, 0])
+        stop_motion_axes(runtime, state, [0])
+        with self.assertRaises(OperationConflictException):
+            command_profile_velocities(runtime, state, [0], [-8], command)
+        for _ in range(50):
+            exchange(runtime)
+            update_motion_reservations(runtime, state)
+            if not state.get("_motion_reservations"):
+                break
+        pending = command_profile_velocities(runtime, state, [0], [-8], command)
+        self.assertIsNone(pending.poll())
+        exchange(runtime, sleep_after=False)
+        self.assertEqual(pending.poll(), {})
+        self.assertEqual(runtime.slaves[0].rxpdo.target_velocity, -8)
 
     def test_move_vel_rejects_velocity_above_axis_motion_limit(self):
         runtime, state = self._runtime_state()
@@ -169,8 +209,14 @@ class VelocityCommandContractTest(unittest.TestCase):
             runtime.axis_parameters.user_position_units,
             runtime.axis_parameters.converting_unit_exponents,
         )
-        for slave in runtime.slaves:
-            slave.txpdo.statusword = 0x0027
+        for axis, slave in enumerate(runtime.slaves):
+            profile = runtime.device_manager.axis_devices[axis].device_profile
+            profile.configure_mode_code(runtime, axis, profile.PROFILE_POSITION_MODE)
+        for word in (0x0006, 0x0007, 0x000F):
+            for slave in runtime.slaves:
+                slave.rxpdo.controlword = word
+            exchange(runtime, cycles=4, sleep_after=False)
+        exchange(runtime, cycles=12)
         runtime.set_axis_motion_limits(0, 100, 1000, 1000, 1)
         runtime.set_axis_motion_limits(1, 50, 1000, 1000, 1)
         return runtime, {

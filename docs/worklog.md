@@ -6,6 +6,40 @@
 
 ## 2026-12-10
 
+### TD-055 DT-Demo 실제·가상 혼합 인수 및 완료
+
+- Docker 이미지 `a84d1eefd614`를 빌드해 모션 서버를 재기동했다. 기동 직후 실축
+  통신 Fault는 명시적으로 해제했다. 준비용 Reset 세션은 Heartbeat timeout으로 끊겼고,
+  새 세션에서 Fault와 제어권 상태를 확인한 뒤 운전 시험을 시작했다.
+- B8이 상승하지 않는 실제 X축의 저속 PP와 Soft ESC X축 PP를 Stop 없이 연속 접수했다.
+  속도 0 중 위치가 0.002 mm 변하는 구간에서 모드 전환을 거부했고, 정지 후 PP↔PV 및
+  양축 Jog Stop·복원 두 번을 확인했다. 시험 중 두 TCP 연결과 제어권을 유지했다.
+- 확인 종료 후 전축 Servo Off, 제어권 반납, 서버 Normal을 확인했다. TD-055를 완료 처리했다.
+
+### TD-055 공통 정지 판정 및 모드별 접수 기준 확정
+
+- CMMT-AS의 저속 B8 미상승, PP의 B10 조기 상승 및 속도 0 구간의 위치 변화를 확인했다.
+- 연속 PDO 실제 위치·속도 확인과 모드별 지령 보호를 분리했다. TD-046과 TD-053의 관련 규칙을 TD-055로 개정했다.
+- 저속 PP·PV·Homing·Jog·CSP 접수와 Pick & Place 예제를 검증했다. 격리 Python 회귀 688건 통과,
+  6건 스킵. 기존 실축 캡처를 재생해 속도 0 중 위치 변동을 검출했으며 수정본 실장비 시험은 남아 있다.
+
+### TD-053 실제·가상 X축 PP 및 PV 실장비 시험
+
+- 재시작 후 실축 0·1·2의 통신 Fault를 해제했다. Fault Reset 응답 대기 중 시험 제어 TCP가
+  Heartbeat timeout으로 종료되어, 후속 이동은 새 제어·조회 연결에서 시험했다.
+- 가상 X축 3과 실축 X축 0의 저속 PP 왕복 두 건에서 ACK와 두 TCP 연결·제어권을 확인했다.
+  실축 PP에서는 속도 변화가 있었지만 `bMoving`이 0을 유지해, 정지 후에도 다음 모드 요청이 거부됐다.
+- 명시적 Stop 뒤 PV 전환, 운전 중 `move_vel(0)` 거부 및 정지 후 새 속도 지령을 확인했다.
+  대상 두 축 Servo Off와 제어권 반납을 확인했다. TD-053은 실축 PP 보호 해제 보완 대기다.
+
+### TD-053 PP 비동기 핸드셰이크 및 TD-054 로그 정리 구현
+
+- PP ACK 대기를 정상 PDO 주기로 옮기고 단계·축별 ACK 이력을 추가했다. 공통 정지 접수 제한,
+  PV 지령 송신 확인 및 모드 표시 확인을 연결했다.
+- 격리 Mock TCP에서 ACK 지연·누락과 Stop·Disable 때 제어·조회 TCP 및 제어권을 유지했다.
+  Soft ESC에서 두 축 `0.6 mm` 이동을 확인했다. Python 회귀 160개 통과. 혼합 실장비 인수 대기.
+- 임시 `Jog phase timing` 출력을 제거하고, 기존 실패 진단 및 2축 Jog Stop·복원 회귀를 확인해 TD-054를 완료했다.
+
 ### TD-054 Jog 단계 시간 측정 로그 제거 등록
 
 - DT Demo 정상 Jog에서 TD-046 실장비 측정용 `Jog phase timing` 출력이 남아 있음을 확인했다.
@@ -2094,7 +2128,7 @@
   `diagnostic_status` snapshot을 연결했다.
 - Definition/Source/History, 범위별 현재 level, 안정적인 Fault 우선 정렬과 UTC timestamp를 직렬화하고,
   내부 예약 `detail/context`와 기존 Axis `diagnostics` 원시 readback은 공개 공통 계약에서 분리했다.
-- S08D 테스트 4개와 전체 unittest 133개가 통과했다. S08 전체를 완료했으며 다음 단계는
+- S08D 테스트 4개와 전체 unittest 134개가 통과했다. S08 전체를 완료했으며 다음 단계는
   Control Panel/ROS dual-read 호환을 구현하는 S09다.
 - `TD-005-S08C2`에서 CPX-AP health source를 조사하여 `0x6102 Diagnosis`와 선택형 `0x1AF1 Diag PDO`가
   존재하지만 기본 Sync Manager assignment에는 포함되지 않음을 확인했다.

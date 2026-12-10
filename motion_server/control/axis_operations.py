@@ -1,3 +1,4 @@
+from motion_server.control.motion_admission import cancel_motion_operations
 from motion_server.control.pdo_contract import require_pdo_fields_for_mode
 from motion_server.device_manager.profile_access import axis_device_profile
 from motion_server.app.cycle import exchange
@@ -53,6 +54,7 @@ def _cancel_faulted_axis(runtime, state, axis_index):
     slave = runtime.slaves[axis_index]
     # Remove motion/start/reset bits and Enable Operation before changing mode.
     slave.rxpdo.controlword = 0x0007
+    cancel_motion_operations(runtime, state, [axis_index], "axis_fault")
     hold_axis_at_actual_position(runtime, state, axis_index)
     clear_axis_velocity_command(runtime, axis_index)
 

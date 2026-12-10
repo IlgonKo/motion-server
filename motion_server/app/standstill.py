@@ -1,48 +1,82 @@
-"""Qualify per-axis standstill using consecutive, distinct PDO responses."""
+"""Qualify per-axis standstill from consecutive, distinct PDO responses."""
+from collections import deque
+import math
+import time
 
-MOVING_STATUSWORD_BIT = 1 << 8
-STANDSTILL_CYCLES = 3
+
+STANDSTILL_WINDOW = 0.100
+STANDSTILL_VELOCITY_COUNTS = 0
+STANDSTILL_POSITION_COUNTS = 1
+MIN_STANDSTILL_SAMPLES = 3
+ENABLE_OPERATION_BIT = 1 << 3
 
 
 class StandstillFeedback:
-    def __init__(self, axis_count):
-        self._counts = [0] * axis_count
+    def __init__(self, axis_count, *, clock=None):
+        self._samples = [deque() for _ in range(axis_count)]
         self._keys = [None] * axis_count
+        self._clock = clock or time.monotonic
         self._cycle = 0
+        self._observed_ns = None
+        self._max_gap_ns = 0
+        self._window_ns = round(STANDSTILL_WINDOW * 1e9)
 
     def invalidate(self, cycle):
         self._cycle = max(self._cycle, cycle)
-        for axis in range(len(self._counts)):
-            self._counts[axis] = 0
-            self._keys[axis] = None
+        self._observed_ns = None
+        for samples in self._samples:
+            samples.clear()
 
-    def observe(self, cycle, axes, sent_commands):
+    def observe(self, cycle, axes, sent_commands, *, observed_at, cycle_time):
         if cycle <= self._cycle:
             return
-        if len(sent_commands) != len(self._counts):
+        if len(axes) != len(self._samples) or len(sent_commands) != len(self._samples):
             self.invalidate(cycle)
             return
 
-        consecutive = cycle == self._cycle + 1
+        observed_ns = round(observed_at * 1e9)
+        self._max_gap_ns = round(max(0.050, 3 * cycle_time) * 1e9)
+        consecutive = (
+            self._observed_ns is not None and cycle == self._cycle + 1
+            and 0 < observed_ns - self._observed_ns <= self._max_gap_ns
+        )
         self._cycle = cycle
-        for index, axis in enumerate(axes):
-            if int(axis.txpdo.statusword) & MOVING_STATUSWORD_BIT:
-                self._counts[index] = 0
-                self._keys[index] = None
-                continue
+        self._observed_ns = observed_ns
+        cutoff = observed_ns - self._window_ns
 
-            # Keep evidence for one command and mode. In particular, feedback
-            # for an old prepared command cannot qualify a later Jog Stop.
-            key = (int(axis.txpdo.mode_of_operation_display), sent_commands[index])
-            if consecutive and self._keys[index] == key:
-                self._counts[index] = min(self._counts[index] + 1, STANDSTILL_CYCLES)
-            else:
-                self._counts[index] = 1
+        for index, axis in enumerate(axes):
+            feedback = axis.txpdo
+            samples = self._samples[index]
+            sent_mode, sent_word = sent_commands[index]
+            mode = int(feedback.mode_of_operation_display)
+            # Servo On alone carries no motion command. Readiness still
+            # checks drive enable and any pending motion separately.
+            key = (mode, sent_word & ~ENABLE_OPERATION_BIT)
+            if not consecutive or key != self._keys[index]:
+                samples.clear()
             self._keys[index] = key
 
+            position = feedback.actual_position
+            speed = feedback.actual_velocity
+            if (mode != sent_mode or not math.isfinite(position) or not math.isfinite(speed)
+                    or abs(speed) > STANDSTILL_VELOCITY_COUNTS):
+                samples.clear()
+                continue
+
+            samples.append((cycle, observed_ns, position))
+            # Keep the sample at or immediately before the start of the window.
+            while len(samples) > MIN_STANDSTILL_SAMPLES and samples[1][1] <= cutoff:
+                samples.popleft()
+
     def confirmed(self, axis, *, after_cycle=0, mode=None):
-        return (
-            self._counts[axis] >= STANDSTILL_CYCLES
-            and self._cycle - after_cycle >= STANDSTILL_CYCLES
-            and (mode is None or self._keys[axis][0] == mode)
-        )
+        samples = self._samples[axis]
+        if len(samples) < MIN_STANDSTILL_SAMPLES:
+            return False
+        first_cycle, first_ns, _ = samples[0]
+        last_ns = samples[-1][1]
+        if (first_cycle <= after_cycle or last_ns - first_ns < self._window_ns
+                or round(self._clock() * 1e9) - last_ns > self._max_gap_ns
+                or (mode is not None and self._keys[axis][0] != mode)):
+            return False
+        positions = [sample[2] for sample in samples]
+        return max(positions) - min(positions) <= STANDSTILL_POSITION_COUNTS

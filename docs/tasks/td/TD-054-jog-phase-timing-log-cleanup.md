@@ -3,7 +3,7 @@
 ## 현재 상태
 
 - 등록일: 2026-12-10
-- 상태: `open`
+- 상태: `complete`
 - 우선순위: 낮음
 - 관련: [TD-046 Jog 비동기 상태 전이 및 실장비 전이 시간 측정](TD-046-motion-command-standstill-admission.md)
 
@@ -25,3 +25,8 @@
 
 - 정상 Jog Start·Stop과 이전 모드 복원, 두 축 Sync Jog Stop에서 `Jog phase timing`이 출력되지 않는다.
 - 기존 Jog 전이 테스트에서 정지 확인·모드 복원·타임아웃과 요청 응답이 유지되고, 타임아웃 시 실패 진단을 확인한다.
+
+## 검증 · 2026-12-10
+
+- `Jog phase timing` 출력 제거를 로그 회귀에서 확인했다. 별도 모드 복원·타임아웃 진단과 타이밍 검사는 유지했다.
+- 격리 TCP에서 2축 Jog Stop 8쌍의 정지·PP 복원 및 두 세션 유지를 확인했다.

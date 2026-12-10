@@ -382,7 +382,7 @@
           "$ref": "https://motion-server.local/schema/axis.json#/$defs/system_axis_move_abs_response"
         }
       },
-      "description": "Request for system/axis/move_abs. API success acknowledges handler execution, not physical motion completion."
+      "description": "Request for system/axis/move_abs. PP targets must be confirmed stationary with no active motion command. PP success confirms the drive set-point handshake."
     },
     "system_axis_move_rel": {
       "type": "object",
@@ -425,7 +425,7 @@
           "$ref": "https://motion-server.local/schema/axis.json#/$defs/system_axis_move_rel_response"
         }
       },
-      "description": "Request for system/axis/move_rel. API success acknowledges handler execution, not physical motion completion."
+      "description": "Request for system/axis/move_rel. PP targets must be confirmed stationary with no active motion command. PP success confirms the drive set-point handshake."
     },
     "system_axis_move_vel": {
       "type": "object",
@@ -461,7 +461,7 @@
           "$ref": "https://motion-server.local/schema/axis.json#/$defs/system_axis_move_vel_response"
         }
       },
-      "description": "Request for system/axis/move_vel. API success acknowledges handler execution, not physical motion completion."
+      "description": "Request for system/axis/move_vel. Targets must be confirmed stationary with no active motion command. Success confirms cyclic target velocity output."
     },
     "system_axis_jog_start": {
       "type": "object",
@@ -506,7 +506,7 @@
           "$ref": "https://motion-server.local/schema/axis.json#/$defs/system_axis_jog_start_response"
         }
       },
-      "description": "Request for system/axis/jog_start. Entry from another mode requires three consecutive valid stationary PDO cycles. Success confirms Jog mode and transmission of the run command. Stop can cancel a pending Start. A Start during stop/restoration is rejected."
+      "description": "Request for system/axis/jog_start. Entry from another mode requires stationary actual velocity and position on fresh PDO feedback and no active motion command. Success confirms Jog mode and transmission of the run command. Stop can cancel a pending Start. A Start during stop/restoration is rejected."
     },
     "system_axis_jog_stop": {
       "type": "object",
@@ -537,7 +537,7 @@
           "$ref": "https://motion-server.local/schema/axis.json#/$defs/system_axis_jog_stop_response"
         }
       },
-      "description": "Request for system/axis/jog_stop. The server sends Stop promptly and confirms three consecutive valid stationary PDO cycles before restoring the previous mode. Success confirms both the restored mode and three stationary cycles in that mode. Duplicate Stop requests share the pending operation."
+      "description": "Request for system/axis/jog_stop. The server sends Stop promptly and confirms stationary actual velocity and position on fresh PDO feedback before restoring the previous mode. Success confirms both the restored mode and fresh standstill evidence in that mode. Duplicate Stop requests share the pending operation."
     },
     "system_axis_profile": {
       "type": "object",
@@ -707,7 +707,7 @@
           "$ref": "https://motion-server.local/schema/axis.json#/$defs/system_axis_mode_response"
         }
       },
-      "description": "Request for system/axis/mode. API success acknowledges handler execution, not physical motion completion."
+      "description": "Request for system/axis/mode. The target must be confirmed stationary with no active motion command. Success confirms the requested drive mode display."
     },
     "system_axis_manualCW": {
       "type": "object",
@@ -1122,7 +1122,7 @@
           "$ref": "https://motion-server.local/schema/axis.json#/$defs/system_axes_move_abs_response"
         }
       },
-      "description": "Request for system/axes/move_abs. API success acknowledges handler execution, not physical motion completion."
+      "description": "Request for system/axes/move_abs. PP targets must be confirmed stationary with no active motion command. PP success confirms the drive set-point handshake."
     },
     "system_axes_move_rel": {
       "type": "object",
@@ -1165,7 +1165,7 @@
           "$ref": "https://motion-server.local/schema/axis.json#/$defs/system_axes_move_rel_response"
         }
       },
-      "description": "Request for system/axes/move_rel. API success acknowledges handler execution, not physical motion completion."
+      "description": "Request for system/axes/move_rel. PP targets must be confirmed stationary with no active motion command. PP success confirms the drive set-point handshake."
     },
     "system_axes_move_vel": {
       "type": "object",
@@ -1200,7 +1200,7 @@
           "$ref": "https://motion-server.local/schema/axis.json#/$defs/system_axes_move_vel_response"
         }
       },
-      "description": "Request for system/axes/move_vel. API success acknowledges handler execution, not physical motion completion."
+      "description": "Request for system/axes/move_vel. Targets must be confirmed stationary with no active motion command. Success confirms cyclic target velocity output."
     },
     "system_axes_trajectory": {
       "type": "object",

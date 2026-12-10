@@ -5,6 +5,7 @@ from unittest.mock import Mock
 
 from device.cmmt.profile import CMMTASDeviceProfile, CMMTSTDeviceProfile
 from motion_server.app.cycle import exchange
+from motion_server.control.motion_admission import update_motion_reservations
 from motion_server.failure import InvalidStateException
 from motion_server.handlers.command.axis_state import stop_axes
 from motion_server.handlers.command.homing import (
@@ -23,6 +24,9 @@ class HomingRuntime(StopRuntime):
         self.cycle_time = 0
         self.sdo = SimpleNamespace(write_int8=Mock())
         self.sent = []
+        self.pdo_feedback_valid = True
+        self.standstill = Mock()
+        self.standstill.confirmed.return_value = True
         self.ready = [False, False]
         self.pending = [0, 0]
         self.previous = [controlword, 0x010F]
@@ -33,6 +37,14 @@ class HomingRuntime(StopRuntime):
             slave.rxpdo.has_field = lambda field: True
             slave.txpdo.mode_of_operation_display = 1
             slave.txpdo.has_field = lambda field: True
+
+    @property
+    def pdo_command_boundary(self):
+        return len(self.sent)
+
+    @property
+    def pdo_feedback_cycle(self):
+        return len(self.sent)
 
     def prepare_processdata(self):
         pass
@@ -65,6 +77,9 @@ class HomingRuntime(StopRuntime):
 
 def home(runtime, state, axes=(0,)):
     state.setdefault("command_authority_owner", 1)
+    if state.get("_motion_reservations"):
+        exchange(runtime, cycles=3)
+        update_motion_reservations(runtime, state)
     return start_homing(
         {"cmd": "system/axes/home", "axes": list(axes)},
         runtime, state, {"id": 1},
