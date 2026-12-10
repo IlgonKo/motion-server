@@ -958,7 +958,7 @@ Tech Debt 상태 값은 `open`, `in_progress`, `complete`를 사용한다.
 - 상태: `open`
 - 우선순위: 높음
 - 진행: 2026-12-08 Jog 비동기 전이·공통 3사이클 정지 판정 및 실장비 Jog 검증 완료. PP/PV·Homing·명시적 모드 변경 접수 제한의 구현·검증은 남아 있다.
-- 관련 작업: TD-037, TD-038, TD-051 / DEC-050, DEC-051, DEC-052
+- 관련 작업: TD-037, TD-038, TD-051 / DEC-050, DEC-051, DEC-052 / [TD-053 PP ACK 비동기 전환](tasks/td/TD-053-pp-setpoint-handshake.md)
 - 요약: 운전 중 신규 모션·모드 변경의 접수를 제한하고 Jog 진입·정지·복원 대기로 TCP/Heartbeat 처리가 막히지 않도록 한다.
 - 완료 조건:
   - 운전 중 제한 대상 요청과 move_vel(0)을 변경 없이 거부하고 다축 사전 검사·Feedback 지연 경계를 검증한다.
@@ -1044,3 +1044,27 @@ Tech Debt 상태 값은 `open`, `in_progress`, `complete`를 사용한다.
   - 격리 Soft ESC의 PV Stop 없이 Servo Off/On 시험에서 새 지령 없이 축이 움직이지 않는다.
   - Jog·Homing·PP·CSP에서 이전 지령이 재개되지 않는다. Homing의 PV 복귀 전 지령 정리와 부분 실패를 검증한다.
 - 상세: [TD-052 기술 명세](tasks/td/TD-052-servo-off-motion-command-clear.md)
+
+### TD-053 PP 핸드셰이크 비동기 전환 및 축별 ACK 진단
+
+- 상태: `open`
+- 우선순위: 높음
+- 진행: DT Demo Sync 장애 로그·코드 대조 완료. 구현·검증 대기.
+- 관련 작업: [TD-046 접수 제한 및 Jog 상태 전이](tasks/td/TD-046-motion-command-standstill-admission.md), TD-051, TD-052
+- 요약: PP ACK 대기를 정상 PDO 주기로 옮기고, TD-046의 정지 접수 제한과 PV·모드 변경의 고정 대기 정리를 연계한다.
+- 완료 조건:
+  - PP 정상·지연·누락 ACK 및 취소의 축별 근거가 남고 요청별 최종 응답을 한 번 반환한다.
+  - ACK 대기 중 Stop과 두 TCP 연결의 Heartbeat·조회·제어권을 검증한다.
+  - PP/PV·Homing·모드 변경 접수 제한, PV/CSP 회귀, 실제·가상 혼합 Sync 시험을 기록한다.
+- 상세: [TD-053 기술 명세](tasks/td/TD-053-pp-setpoint-handshake.md)
+
+### TD-054 Jog 단계 시간 측정 로그 제거
+
+- 상태: `open`
+- 우선순위: 낮음
+- 관련 작업: TD-046
+- 요약: Jog 전이 시간 측정용 `Jog phase timing` 로그를 제거한다.
+- 완료 조건:
+  - 일반 Jog와 두 축 Sync Jog Stop에서 해당 로그가 출력되지 않는다.
+  - 기존 Jog 상태 전이, 요청 응답, 타임아웃·실패 진단을 검증한다.
+- 상세: [TD-054 기술 명세](tasks/td/TD-054-jog-phase-timing-log-cleanup.md)
