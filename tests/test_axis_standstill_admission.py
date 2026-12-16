@@ -43,6 +43,7 @@ class AxisStandstillAdmissionTest(unittest.TestCase):
         self.runtime.pdo_feedback_commands = commands
         self.runtime.pdo_command_boundary = self.runtime.pdo_feedback_cycle = self.cycle
         self.standstill.observe(self.cycle, [self.axis], commands,
+                               velocity_active=(mode == 3 and self.axis.rxpdo.target_velocity != 0,),
                                observed_at=self.now, cycle_time=.010)
 
     def window(self, **feedback):
@@ -73,12 +74,26 @@ class AxisStandstillAdmissionTest(unittest.TestCase):
         self.sample()
         self.assertTrue(self.standstill.confirmed(0))
 
+    def test_standstill_requires_zero_command_even_inside_both_tolerances(self):
+        for command in (-1, 1):
+            self.axis.rxpdo.target_velocity = command
+            self.window(mode=3, velocity=command)
+            self.assertFalse(self.standstill.confirmed(0))
+            self.axis.rxpdo.target_velocity = 0
+            for i in range(5):
+                self.sample(mode=3, velocity=-2, position=i)
+                self.assertFalse(self.standstill.confirmed(0))
+            self.sample(mode=3, velocity=2, position=5)
+            self.assertTrue(self.standstill.confirmed(0))
+            self.sample(mode=3, position=-1)
+            self.assertFalse(self.standstill.confirmed(0))
+
     def test_stop_uses_position_and_velocity_independently_of_mode_and_statusword(self):
         for mode in (1, 3, -3, 6, 8):
-            self.window(mode=mode, velocity=2, bits=1 << 10)
+            self.window(mode=mode, velocity=-3, bits=1 << 10)
             self.assertFalse(self.standstill.confirmed(0), mode)
             for count in range(11):
-                self.sample(mode=mode, position=count // 2)
+                self.sample(mode=mode, position=2 * count)
             self.assertFalse(self.standstill.confirmed(0), mode)
             self.window(mode=mode, position=5, bits=1 << 8)
             self.assertTrue(self.standstill.confirmed(0, mode=mode), mode)
@@ -107,6 +122,7 @@ class AxisStandstillAdmissionTest(unittest.TestCase):
         self.assertTrue(self.standstill.confirmed(0))
 
     def test_pp_unlocks_only_after_acknowledged_target_and_fresh_stationary_feedback(self):
+        self.axis.rxpdo.target_velocity = 10  # Retained PV target is irrelevant in PP.
         reached = 1 << 10
         self.window(position=2000, bits=reached)
         reserve_motion(self.runtime, self.state, 0, position=2000)
@@ -118,7 +134,7 @@ class AxisStandstillAdmissionTest(unittest.TestCase):
         self.assert_held()
         self.window(position=1994)
         self.assert_held()
-        self.window(position=1994, bits=reached, velocity=2)
+        self.window(position=1994, bits=reached, velocity=3)
         self.assert_held()
         self.window(position=1994, bits=reached)
         update_motion_reservations(self.runtime, self.state)
@@ -130,6 +146,7 @@ class AxisStandstillAdmissionTest(unittest.TestCase):
         self.axis.rxpdo.target_velocity = 10
         self.assert_held()
 
+        self.axis.rxpdo.target_velocity = 0
         self.state["motion_modes"][0] = "csp"
         self.window(mode=8)
         trajectory = SimpleNamespace(timed_active=False, command_position=0.0,

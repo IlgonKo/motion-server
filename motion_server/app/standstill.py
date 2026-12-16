@@ -3,23 +3,23 @@ from collections import deque
 import math
 import time
 
+from configuration.models import StandstillConfig
 
-STANDSTILL_WINDOW = 0.050
-STANDSTILL_VELOCITY_COUNTS = 0
-STANDSTILL_POSITION_COUNTS = 1
+
 MIN_STANDSTILL_SAMPLES = 3
 ENABLE_OPERATION_BIT = 1 << 3
 
 
 class StandstillFeedback:
-    def __init__(self, axis_count, *, clock=None):
+    def __init__(self, axis_count, *, config=None, clock=None):
+        self.config = config if config is not None else StandstillConfig()
         self._samples = [deque() for _ in range(axis_count)]
         self._keys = [None] * axis_count
         self._clock = clock or time.monotonic
         self._cycle = 0
         self._observed_ns = None
         self._max_gap_ns = 0
-        self._window_ns = round(STANDSTILL_WINDOW * 1e9)
+        self._window_ns = round(self.config.window * 1e9)
 
     def invalidate(self, cycle):
         self._cycle = max(self._cycle, cycle)
@@ -27,10 +27,10 @@ class StandstillFeedback:
         for samples in self._samples:
             samples.clear()
 
-    def observe(self, cycle, axes, sent_commands, *, observed_at, cycle_time):
+    def observe(self, cycle, axes, sent_commands, *, velocity_active, observed_at, cycle_time):
         if cycle <= self._cycle:
             return
-        if len(axes) != len(self._samples) or len(sent_commands) != len(self._samples):
+        if not (len(axes) == len(sent_commands) == len(velocity_active) == len(self._samples)):
             self.invalidate(cycle)
             return
 
@@ -58,8 +58,9 @@ class StandstillFeedback:
 
             position = feedback.actual_position
             speed = feedback.actual_velocity
-            if (mode != sent_mode or not math.isfinite(position) or not math.isfinite(speed)
-                    or abs(speed) > STANDSTILL_VELOCITY_COUNTS):
+            if (velocity_active[index] or mode != sent_mode
+                    or not math.isfinite(position) or not math.isfinite(speed)
+                    or abs(speed) > self.config.velocity_tolerance):
                 samples.clear()
                 continue
 
@@ -79,4 +80,4 @@ class StandstillFeedback:
                 or (mode is not None and self._keys[axis][0] != mode)):
             return False
         positions = [sample[2] for sample in samples]
-        return max(positions) - min(positions) <= STANDSTILL_POSITION_COUNTS
+        return max(positions) - min(positions) <= self.config.position_tolerance

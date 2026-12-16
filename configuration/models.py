@@ -85,12 +85,20 @@ class EtherCATConfig:
 
 
 @dataclass(frozen=True)
+class StandstillConfig:
+    window: float = 0.05  # seconds
+    position_tolerance: int = 5  # peak-to-peak PDO counts
+    velocity_tolerance: int = 2  # absolute PDO velocity counts
+
+
+@dataclass(frozen=True)
 class MotionConfig:
     initial_motion_mode: str
     csp_profile: CspProfile
     csp_jerk: float
     csp_interpolation_mode: CspInterpolationMode
     csp_velocity_offset: bool
+    standstill: StandstillConfig = StandstillConfig()
 
 
 @dataclass(frozen=True)

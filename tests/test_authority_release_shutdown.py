@@ -44,6 +44,7 @@ class Runtime:
         if valid:
             commands = tuple((3, slave.rxpdo.controlword) for slave in self.slaves)
             self.standstill.observe(self.pdo_command_boundary, self.slaves, commands,
+                                    velocity_active=[s.rxpdo.target_velocity != 0 for s in self.slaves],
                                     observed_at=self.pdo_command_boundary * .01, cycle_time=.01)
         else:
             self.standstill.invalidate(self.pdo_command_boundary)

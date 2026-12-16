@@ -157,7 +157,9 @@ class DriveFaultResponseTest(unittest.TestCase):
                        for slave in runtime.slaves)
         for cycle in range(1, 12):
             clock[0] = cycle * .01
-            runtime.standstill.observe(cycle, runtime.slaves, output, observed_at=clock[0], cycle_time=.01)
+            runtime.standstill.observe(cycle, runtime.slaves, output,
+                                       velocity_active=[False] * len(output),
+                                       observed_at=clock[0], cycle_time=.01)
         self.assertEqual(stop_jog(message, runtime, state, None), {})
         self.assertEqual(state["motion_modes"][0], "pv")
         self.assertEqual(runtime.slaves[0].rxpdo.controlword, 7)

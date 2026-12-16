@@ -2,6 +2,7 @@ from dataclasses import FrozenInstanceError
 from pathlib import Path
 import tempfile
 import unittest
+from unittest.mock import patch
 
 from configuration import (
     BackendType,
@@ -11,7 +12,7 @@ from configuration import (
 )
 from configuration.models import CmmtDeviceConfig, CpxApIEcDeviceConfig, ServerConfig
 from configuration.builder import CliOverrides
-from motion_server.app.startup import get_device_profile_for_device
+from motion_server.app.startup import create_axis_runtime, get_device_profile_for_device
 from tests.configuration_fixtures import TEST_NON_PDO_SELECTION
 
 
@@ -71,6 +72,13 @@ class TypedConfigurationTest(unittest.TestCase):
 
         self.assertIn("MOTION_SERVER_MOTION_MODE=", common)
         self.assertNotIn("MOTION_SERVER_MOTION_MODE=", cmmt)
+        for key in (
+            "MOTION_SERVER_STANDSTILL_WINDOW",
+            "MOTION_SERVER_STANDSTILL_POSITION_TOLERANCE",
+            "MOTION_SERVER_STANDSTILL_VELOCITY_TOLERANCE",
+        ):
+            self.assertIn(key + "=", common)
+            self.assertNotIn(key, cmmt)
         self.assertNotIn("MOTION_SERVER_CSP_COUNTS_PER_UNIT", common + cmmt)
         self.assertIn("MOTION_SERVER_CSP_INTERPOLATION_MODE=", common)
         self.assertIn("MOTION_SERVER_CSP_VELOCITY_OFFSET=", common)
@@ -103,12 +111,67 @@ class TypedConfigurationTest(unittest.TestCase):
         )
         return build_motion_server_config(source)
 
+    @patch("motion_server.app.standstill.time.monotonic")
+    def test_standstill_settings_reach_both_axes_with_independent_samples(self, clock):
+        with tempfile.TemporaryDirectory() as root:
+            config = self.load_typed(
+                root,
+                "MOTION_SERVER_CMMT_AXIS_PDO_CONFIGURATIONS=0:motion_server_default,1:motion_server_default\n"
+                "MOTION_SERVER_STANDSTILL_WINDOW=0.08\n"
+                "MOTION_SERVER_STANDSTILL_POSITION_TOLERANCE=3\n"
+                "MOTION_SERVER_STANDSTILL_VELOCITY_TOLERANCE=1\n",
+            )
+            runtime = create_axis_runtime(
+                config.ethercat, config.motion, config.logging, config.devices,
+            )
+        self.addCleanup(runtime.close)
+        feedback = runtime.standstill
+        self.assertIs(feedback.config, config.motion.standstill)
+        self.assertEqual(feedback.config.window, .08)
+        self.assertEqual(feedback.config.position_tolerance, 3)
+        self.assertEqual(feedback.config.velocity_tolerance, 1)
+        for slave in runtime.slaves:
+            slave.txpdo.mode_of_operation_display = 1
+            slave.txpdo.actual_velocity = -1
+        for cycle in range(1, 10):
+            clock.return_value = cycle * .01
+            for axis, slave in enumerate(runtime.slaves):
+                slave.txpdo.actual_position = 3 + axis if cycle == 5 else 0
+            feedback.observe(cycle, runtime.slaves, [(1, 15)] * 2,
+                             velocity_active=(False, False),
+                             observed_at=cycle * .01, cycle_time=.01)
+            if cycle == 8:
+                self.assertFalse(feedback.confirmed(0))
+        self.assertTrue(feedback.confirmed(0))
+        self.assertFalse(feedback.confirmed(1))
+        clock.return_value = .10
+        runtime.slaves[0].txpdo.actual_velocity = 2
+        feedback.observe(10, runtime.slaves, [(1, 15)] * 2, velocity_active=(False, False),
+                         observed_at=.10, cycle_time=.01)
+        self.assertFalse(feedback.confirmed(0))
+
+    def test_standstill_config_rejects_invalid_values_and_allows_zero_tolerance(self):
+        with tempfile.TemporaryDirectory() as root:
+            for key, invalid in (
+                ("MOTION_SERVER_STANDSTILL_WINDOW", ("0", "-1", "nan", "inf", "50ms")),
+                ("MOTION_SERVER_STANDSTILL_POSITION_TOLERANCE", ("-1", "0.5", "nan")),
+                ("MOTION_SERVER_STANDSTILL_VELOCITY_TOLERANCE", ("-1", "0.5", "nan")),
+            ):
+                for raw in invalid:
+                    with self.subTest(key=key, raw=raw), self.assertRaisesRegex(ValueError, key):
+                        self.load_typed(root, f"{key}={raw}\n")
+            config = self.load_typed(root, "MOTION_SERVER_STANDSTILL_POSITION_TOLERANCE=0\n")
+            self.assertEqual(config.motion.standstill.position_tolerance, 0)
+
     def test_builds_immutable_typed_configuration(self):
         with tempfile.TemporaryDirectory() as temp_dir:
             config = self.load_typed(temp_dir)
 
         self.assertEqual(config.ethercat.backend, BackendType.MOCK)
         self.assertEqual(config.axis_count, 2)
+        self.assertEqual(config.motion.standstill.window, .05)
+        self.assertEqual(config.motion.standstill.position_tolerance, 5)
+        self.assertEqual(config.motion.standstill.velocity_tolerance, 2)
         self.assertEqual(config.logging.pre_logging.length, 12)
         self.assertEqual(config.server.bus_reconnect_timeout, 10.0)
         self.assertEqual(config.server.axis_restart_timeout, 30.0)

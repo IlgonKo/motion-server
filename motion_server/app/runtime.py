@@ -16,6 +16,7 @@ class AxisRuntime:
         diagnostic_manager=None,
         runtime_logger=None,
         expert_mode=False,
+        standstill_config=None,
     ):
         self.parameter_store = None
         self.cyclic_sdo = None
@@ -33,10 +34,12 @@ class AxisRuntime:
         self._prepared_axis_commands = ()
         self._prepared_target_velocities = ()
         self._sent_target_velocities = ()
+        self._prepared_velocity_active = ()
+        self._sent_velocity_active = ()
         self.pdo_feedback_target_velocities = ()
         self.pdo_sent_commands = ()
         self._pdo_prepared = False
-        self.standstill = StandstillFeedback(motion_controller.axis_count)
+        self.standstill = StandstillFeedback(motion_controller.axis_count, config=standstill_config)
         self.device_manager = device_manager
         self.motion_controller = motion_controller
         self.diagnostic_manager = diagnostic_manager or DiagnosticManager()
@@ -155,6 +158,17 @@ class AxisRuntime:
     def get_slave_output_bytes(self, slave_index=0):
         return self.ethercat_master.get_slave_output_bytes(slave_index)
 
+    def _prepared_velocity_command_active(self, index, axis):
+        mode, _ = self._prepared_axis_commands[index]
+        if mode == axis.device_profile.PROFILE_VELOCITY_MODE:
+            return self._prepared_target_velocities[index] != 0
+        if mode == axis.device_profile.CSP_MODE:
+            return self.trajectory_generators[index].command_velocity != 0 or (
+                self.axis_csp_velocity_offset_enabled(index)
+                and getattr(axis.rxpdo, "velocity_offset", None) != 0
+            )
+        return False
+
     def prepare_processdata(self):
         commands = self.motion_controller.update_commands(
             self.device_manager.axes.modes_of_operation(),
@@ -168,6 +182,11 @@ class AxisRuntime:
         )
         self._prepared_target_velocities = tuple(
             getattr(axis.rxpdo, "target_velocity", None) for axis in self.slaves
+        )
+        # A Stop may change the live command before the prepared frame returns.
+        self._prepared_velocity_active = tuple(
+            self._prepared_velocity_command_active(i, axis)
+            for i, axis in enumerate(self.slaves)
         )
         self._pdo_prepared = True
 
@@ -183,6 +202,7 @@ class AxisRuntime:
         self.pdo_transmit_time = time.monotonic()
         self.pdo_sent_commands = self._prepared_axis_commands
         self._sent_target_velocities = self._prepared_target_velocities
+        self._sent_velocity_active = self._prepared_velocity_active
 
     def _invalidate_pdo_feedback(self):
         self.pdo_feedback_valid = False
@@ -204,6 +224,7 @@ class AxisRuntime:
             self.pdo_feedback_target_velocities = self._sent_target_velocities
             self.standstill.observe(
                 self.pdo_feedback_cycle, self.slaves, self.pdo_feedback_commands,
+                velocity_active=self._sent_velocity_active,
                 observed_at=self.pdo_feedback_time, cycle_time=self.cycle_time,
             )
         else:

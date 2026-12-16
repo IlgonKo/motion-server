@@ -5,6 +5,7 @@ import unittest
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
+from configuration.models import StandstillConfig
 from device.cmmt.profile import CMMTASDeviceProfile
 from motion_server.api.deferred import DeferredResponse
 from motion_server.api.router import request_response
@@ -77,6 +78,8 @@ class JogRuntime:
                 for s in self.slaves:
                     s.txpdo.mode_of_operation_display = s.rxpdo.mode_of_operation
             self.standstill.observe(self.pdo_feedback_cycle, self.slaves, commands,
+                                    velocity_active=[mode == 3 and axis.rxpdo.target_velocity != 0
+                                                     for (mode, _), axis in zip(commands, self.slaves)],
                                     observed_at=self.pdo_feedback_time, cycle_time=self.cycle_time)
         else:
             self.standstill.invalidate(self.pdo_tx_cycle)
@@ -147,6 +150,17 @@ class JogModeTransitionTest(unittest.TestCase):
         self.assertEqual(pending.poll(), {})
         self.assertEqual(self.runtime.sdo.mock_calls, [])
         self.runtime.exchange.assert_not_called()
+    def test_stop_and_restore_allow_configured_standstill_window(self):
+        slave = self.running()
+        self.runtime.standstill = StandstillFeedback(2, config=StandstillConfig(.20, 5, 1))
+        slave.txpdo.actual_velocity = -1
+        pending = self.stop()
+        self.poll_frames(pending, 20)
+        self.assertEqual(slave.rxpdo.mode_of_operation, -3)
+        self.poll_frames(pending, 1)
+        self.assertEqual(slave.rxpdo.mode_of_operation, 1)
+        self.assertEqual(self.advance(pending), {})
+
     def test_stop_waits_for_standstill_then_confirmed_previous_mode(self):
         slave = self.running()
         slave.txpdo.statusword |= 256
@@ -172,7 +186,7 @@ class JogModeTransitionTest(unittest.TestCase):
         pending = self.stop()
         self.poll_frames(pending, 1)
         self.assertEqual(slave.rxpdo.mode_of_operation, -3)
-        slave.txpdo.actual_velocity = 1
+        slave.txpdo.actual_velocity = 3
         self.poll_frames(pending, 1)
         self.assertEqual(slave.rxpdo.mode_of_operation, -3)
 
@@ -306,7 +320,7 @@ class JogModeTransitionTest(unittest.TestCase):
             slave.txpdo.statusword |= 256
             slave.txpdo.actual_velocity = 50
         stops = [self.stop(0), self.stop(1)]
-        for speed in range(49, 0, -1):
+        for speed in range(49, 2, -1):
             for slave in self.runtime.slaves:
                 slave.txpdo.actual_velocity = speed
             self.runtime.frame()
@@ -481,7 +495,7 @@ class JogModeTransitionTest(unittest.TestCase):
         self.poll_frames(pending, STANDSTILL_SAMPLES)
         self.assertEqual(slave.rxpdo.mode_of_operation, 1)
         self.poll_frames(pending, 16, adopt_mode=False)
-        slave.txpdo.actual_velocity = 1
+        slave.txpdo.actual_velocity = 3
         self.poll_frames(pending, 1)
         self.assertEqual(self.state["motion_modes"][0], "jog")
         slave.txpdo.actual_velocity = 0
@@ -513,7 +527,7 @@ class JogModeTransitionTest(unittest.TestCase):
         self.poll_frames(pending, 24, adopt_mode=False)
         # PP arrives at 240 ms. Standstill can be confirmed after the 250 ms
         # mode deadline because the mode has already been confirmed.
-        slave.txpdo.actual_velocity = 1
+        slave.txpdo.actual_velocity = 3
         self.poll_frames(pending, 1)
         self.assertEqual(slave.txpdo.mode_of_operation_display, 1)
         self.assertEqual(self.state["motion_modes"][0], "jog")
@@ -521,7 +535,7 @@ class JogModeTransitionTest(unittest.TestCase):
             self.start()
         slave.txpdo.actual_velocity = 0
         self.poll_frames(pending, 2)
-        slave.txpdo.actual_velocity = 1
+        slave.txpdo.actual_velocity = 3
         self.poll_frames(pending, 1)
         slave.txpdo.actual_velocity = 0
         self.poll_frames(pending, STANDSTILL_SAMPLES - 1)
@@ -535,7 +549,7 @@ class JogModeTransitionTest(unittest.TestCase):
         slave = self.running()
         pending = self.stop()
         self.poll_frames(pending, STANDSTILL_SAMPLES)
-        slave.txpdo.actual_velocity = 1
+        slave.txpdo.actual_velocity = 3
         self.poll_frames(pending, 1)
         self.runtime.frame(dt=.101)
         with self.assertRaises(OperationTimeoutException) as fail:

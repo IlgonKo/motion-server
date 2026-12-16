@@ -5,7 +5,6 @@ from dataclasses import dataclass
 
 from motion_server.api import public_command_name, selected_single_axis
 from motion_server.api.deferred import DeferredResponse
-from motion_server.app.standstill import STANDSTILL_VELOCITY_COUNTS, STANDSTILL_WINDOW
 from motion_server.control.axis_operations import (
     clear_axis_velocity_command, disabled_operation_axes,
     hold_axis_at_actual_position, update_motion_mode_summary,
@@ -88,7 +87,8 @@ class JogTransition:
         self.deadline = None
         self.mode_confirmed = False
         speed = abs(float(slave.txpdo.actual_velocity))
-        self.progress_speed = speed if math.isfinite(speed) and speed > STANDSTILL_VELOCITY_COUNTS else None
+        tolerance = self.runtime.standstill.config.velocity_tolerance
+        self.progress_speed = speed if math.isfinite(speed) and speed > tolerance else None
         self.progress_at = self.issued_at
         self.stationary_deadline = 0.0
 
@@ -130,14 +130,14 @@ class JogTransition:
         speed = abs(float(slave.txpdo.actual_velocity))
         if not math.isfinite(speed):
             raise InvalidStateException(self.command, "invalid_velocity_feedback")
-        if speed > STANDSTILL_VELOCITY_COUNTS:
+        if speed > self.runtime.standstill.config.velocity_tolerance:
             if self.progress_speed is None or speed < self.progress_speed:
                 self.progress_speed = speed
                 self.progress_at = now
         elif not self.stationary_deadline:
             # Reaching the first stationary sample is progress. Allow time
             # for its confirmation without repeatedly extending on flicker.
-            self.stationary_deadline = now + STANDSTILL_WINDOW + STOP_PROGRESS_TIMEOUT
+            self.stationary_deadline = now + self.runtime.standstill.config.window + STOP_PROGRESS_TIMEOUT
 
     def _standstill_confirmed(self):
         return self.runtime.standstill.confirmed(

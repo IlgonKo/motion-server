@@ -1,4 +1,5 @@
 from dataclasses import dataclass
+import math
 from pathlib import Path
 import re
 
@@ -30,6 +31,7 @@ from configuration.models import (
     PreLoggingConfig,
     ServerConfig,
     ServerMode,
+    StandstillConfig,
     StatusLogConfig,
     TrajectoryLogConfig,
     VelocityAnomalyLogConfig,
@@ -141,6 +143,7 @@ def build_motion_server_config(
     )
     motion = MotionConfig(
         initial_motion_mode=choose(cli.motion_mode, value(values, "MOTION_SERVER_MOTION_MODE", "pp")).lower(),
+        standstill=build_standstill_config(values),
         csp_profile=cli.csp_profile or enum_value(
             CspProfile,
             value(values, "MOTION_SERVER_CSP_PROFILE", "quintic"),
@@ -174,6 +177,35 @@ def build_motion_server_config(
     )
     validate_motion_server_config(config)
     return config
+
+
+def build_standstill_config(values):
+    window_key = "MOTION_SERVER_STANDSTILL_WINDOW"
+    try:
+        window = number(values, window_key, StandstillConfig.window)
+    except ValueError as exc:
+        raise ValueError(f"{window_key} must be a number in seconds") from exc
+    if not math.isfinite(window * 1e9) or window < 1e-9:
+        raise ValueError(f"{window_key} must be finite and at least 1 ns")
+
+    def counts(key, default):
+        try:
+            result = integer(values, key, default)
+        except ValueError as exc:
+            raise ValueError(f"{key} must be an integer in PDO counts") from exc
+        if result < 0:
+            raise ValueError(f"{key} must be >= 0")
+        return result
+
+    return StandstillConfig(
+        window=window,
+        position_tolerance=counts(
+            "MOTION_SERVER_STANDSTILL_POSITION_TOLERANCE", StandstillConfig.position_tolerance,
+        ),
+        velocity_tolerance=counts(
+            "MOTION_SERVER_STANDSTILL_VELOCITY_TOLERANCE", StandstillConfig.velocity_tolerance,
+        ),
+    )
 
 
 def build_file_log_config(values, directory):

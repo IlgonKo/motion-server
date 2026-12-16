@@ -160,6 +160,7 @@ def create_axis_runtime(
             device_manager,
             motion_controller,
             runtime_logger=runtime_logger,
+            standstill_config=motion.standstill,
         )
         runtime.parameter_store = parameter_store
         if ethercat.backend.value == "mock":

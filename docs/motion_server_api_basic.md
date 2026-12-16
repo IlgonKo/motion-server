@@ -452,8 +452,23 @@ Examples:
 Enable과 Disable은 지령을 PDO로 송신한 뒤 새 유효 Statusword에서 대상 축의
 Servo On 또는 Servo Off가 확인되면 Success를 반환한다. 다축 요청에서 일부 축만
 확인되면 `PARTIAL_FAILURE`로 대상을 구분한다. Disable의 Success는 Servo Off를 확인하며,
-정지 여부는 별도의 공통 정지 판정을 따른다. 최소 50 ms 동안 서로 다른 유효 PDO 3개 이상에서
-실제 속도가 계속 0이고 실제 위치 변동 폭이 1 count 이하여야 한다.
+정지 여부는 별도의 공통 정지 판정을 따른다. 기본적으로 최소 50 ms 동안 서로 다른 유효 PDO
+3개 이상에서 실제 속도(`0x606C`)의 절댓값이 매번 2 이하이고, 실제 위치(`0x6064`)의
+최댓값과 최솟값 차이가 5 이하여야 한다. 두 허용치는 원시 PDO 값 기준이다.
+
+PV와 CSP에서만 관측 구간 내내 해당 모드의 속도 지령이 0인지 추가로 확인한다.
+PV는 Target Velocity(`0x60FF`), CSP는 궤적 생성기의 지령 속도를 확인한다.
+CSP에서 Velocity Offset(`0x60B1`)을 사용하면 이 값도 0이어야 한다.
+PP·Jog·Homing에서는 속도 지령을 검사하지 않는다.
+
+메인 `.env` 또는 Windows 패키지의 `config.txt`에서 전축에 적용할 값을 설정한다.
+관측 시간은 초 단위이고, 두 허용치는 0 이상의 정수다. PV·CSP의 속도 지령 0 조건은 고정이다.
+
+```ini
+MOTION_SERVER_STANDSTILL_WINDOW=0.05
+MOTION_SERVER_STANDSTILL_POSITION_TOLERANCE=5
+MOTION_SERVER_STANDSTILL_VELOCITY_TOLERANCE=2
+```
 
 PP 위치 이동, Homing 시작 및 모드 변경은 유효한 PDO의 실제 속도·위치로 대상 축의
 정지가 확인되고 진행 중인 지령이 없을 때 접수한다. PP의 접수 보호는 목표 도달과 정지가
@@ -539,7 +554,7 @@ Jog:
 `jog_stop`은 정지 지령 송신 이후 실제 속도와 위치로 정지를 확인하고 이전 모드를 요청한다.
 이전 모드와 그 모드에서의 새 정지 증거가 모두 확인되면 Success를 반환한다.
 Jog 모드 진입 확인은 100 ms, 이전 모드 복원 확인은 250 ms까지 기다린다.
-정지 중 감속 진행이 100 ms 이상 확인되지 않으면 `TIMEOUT` Fail이다. 속도 0이 처음 보고되면 위치 안정성을 확인할 관측 시간을 추가한다.
+정지 중 감속 진행이 100 ms 이상 확인되지 않으면 `TIMEOUT` Fail이다. 실제 속도가 처음 허용 범위에 들어오면 설정한 정지 관측 시간을 추가한다.
 시간 초과 시 정지 지령은 유지하며 자동 Disable/Enable/Fault Reset은 하지 않는다.
 
 Start 준비 중 Stop은 미실행 Start를 취소한다. Stop/복원 중 Start와 진입 준비 중 추가 Start는
