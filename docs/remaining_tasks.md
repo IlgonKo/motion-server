@@ -1084,9 +1084,9 @@ Tech Debt 상태 값은 `open`, `in_progress`, `complete`를 사용한다.
 
 ### TD-056 운전 중 PDO 메인 루프의 동기 대기·통신 정리
 
-- 상태: `in_progress`
+- 상태: `complete`
 - 우선순위: 높음
-- 진행: Windows 내장 Mock 6축 1차 TCP 검증 완료. PySOEM 및 실장비 검증이 남았다.
+- 진행: 2026-12-16 Windows Mock 및 Linux 실장비 전이·통신 검증 완료. 실축 Z Warning 단독 Reset 중 TCP 두 연결과 제어권 유지 확인.
 - 관련 작업: DEC-028, DEC-050, DEC-056, DEC-057, TD-025, TD-037, TD-038, TD-046, TD-047, TD-051, TD-053, TD-055, TD-058
 - 요약: Fault Reset을 포함해 운전 중 PDO 메인 루프의 불필요한 동기 대기와 통신을 정리한다.
 - 완료 조건:

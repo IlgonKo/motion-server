@@ -4,7 +4,8 @@
 
 - 등록일: 2026-12-10
 - 범위 확대 및 메인 루프 책임 확정: 2026-12-11
-- 상태: `in_progress`
+- 상태: `complete`
+- 완료일: 2026-12-16
 - 우선순위: 높음
 - 관련: DEC-028, DEC-050, DEC-056, DEC-057,
   [TD-025 Runtime Parameter Cache](TD-025-runtime-parameter-cache.md), TD-037·038, [TD-046 Jog 상태 전이](TD-046-motion-command-standstill-admission.md),
@@ -13,7 +14,7 @@
   [TD-053 PP 핸드셰이크](TD-053-pp-setpoint-handshake.md), TD-055,
   [TD-058 EtherCAT SDO 자체 비동기화](TD-058-nonblocking-ethercat-sdo.md).
 
-## 문제와 확인 근거
+## 변경 전 문제와 확인 근거
 
 - 2026-12-10 20:36:59 KST, DT-Demo의 Motion Server(HEAD `e006b3b`, 작업 트리 적용)에서
   실축 Z(Axis 2)는 리밋 안인 13.724 mm에서 정지해 있었다. Reset 전 Statusword는
@@ -28,10 +29,10 @@
   이번 시험의 단절 확인 범위는 시험 제어 연결이다.
 - 2026-12-10 [Work Log](../../worklog.md)의 TD-053·055 실장비 항목에도 준비용 Reset 중
   Heartbeat 타임아웃이 기록되어 있다.
-- 현재 `handlers/command/axis_state.py::reset_faults()`는 Controlword B7을 낮게·높게·낮게
+- 변경 전 `handlers/command/axis_state.py::reset_faults()`는 Controlword B7을 낮게·높게·낮게
   출력할 때 각각 2회, `0x0006` 및 `0x0007` 출력에 각각 5회씩 동기 `exchange()`를
-  수행한다. 10 ms 주기에서 sleep만 약 160 ms이고, 같은 서버 루프의 TCP·Heartbeat·Feedback
-  처리가 그동안 밀린다. 이 처리 시간은 직전 Heartbeat 이후 이미 경과한 시간에 더해진다.
+  수행했다. 10 ms 주기에서 sleep만 약 160 ms였고, 같은 서버 루프의 TCP·Heartbeat·Feedback
+  처리가 그동안 밀렸다. 이 처리 시간은 직전 Heartbeat 이후 이미 경과한 시간에 더해진다.
 
 ## 확정한 메인 루프 책임
 
@@ -267,3 +268,47 @@
 - Windows 변경 경로 회귀 116건 통과. API 문서 검사 57개 명령·61개 예제 오류 0건.
   전체 회귀 787건 중 785건 통과, 1건 스킵. 미통과 1건은 비활성 가상 저장소의
   CMMT 저장 상태 기대값(기대 0, 실제 3)이며 기준 커밋에서도 재현됐다.
+
+## Linux 실장비 검증 · 2026-12-16
+
+- DT-Demo Linux에서 `9f6e489`, PySOEM 1.1.14, 10 ms PDO, Heartbeat 50 ms와 ACK 제한
+  200 ms를 사용했다. 실축 0~2와 Soft ESC 3~5, CPX 2개 스테이션을 연결했다.
+- 1차 시험에서 실제 Fault가 있던 0번 단축, 1·2번 다축 Reset을 포함한 Reset 요청 13건이
+  129.34~170.09 ms에 성공했다. 실제·가상 X축 동시 Enable 429.92 ms 동안 다른 TCP 연결의
+  상태 조회 14건이 완료됐다. X축 모드 전환, Soft ESC 설정 변경·복원, CPX AP 동시 조회도 확인했다.
+- 후속 시험은 같은 이미지의 임시 계측 프로세스로 진행했다. 운영 컨테이너를 정지한 뒤 시험했고
+  종료 시 운영 컨테이너와 기존 설정을 복원했다. 두 EtherCAT Master를 동시에 실행하지 않았다.
+- 정상 운전 중 약 8.1초의 표본에서 PDO 송신 호출 간격 810개의 중앙값은 10.000 ms,
+  최대는 10.220 ms였다. SDO 읽기 90건과 쓰기 48건은 Bus 전체에서 주기당 최대 1건이었다.
+  개별 PySOEM 호출은 읽기 최대 7.970 ms(`0x6083:00`), 쓰기 최대 2.084 ms였다.
+  `read_state()`는 OP 진입 전 별도 측정 3회에서 0.197~0.248 ms였고 정상 운전 중 호출은 0건이었다.
+- 실축 0과 Soft ESC 3을 PP로 Enable한 정지 상태에서 CPX AP 읽기 도중 Stop과 Disable을 보냈다.
+  서버 요청 처리 진입부터 첫 해당 PDO 송신 호출까지 각각 9.442 ms, 9.582 ms가 걸렸다.
+  두 축 모두 다음 PDO에서 Stop은 `0x010F`, Disable은 `0x0007`을 확인했다.
+  Soft ESC의 Reset 도중 Stop과 Disable은 각각 `axis_stop`, `axis_disabled`로 Reset을 취소했다.
+  측정값은 명령 출력 지연이다. 이동 중 실제 감속 시간은 측정하지 않았다.
+- 후속 시험 중 상태 조회 182건의 최대 응답 시간은 61.387 ms, 최대 Heartbeat 수신 간격은
+  101.499 ms였다. 각 시험 구간에서 제어·조회 연결과 제어권을 유지했다.
+- 격리 환경에서 기존 회귀 170건 및 시험용 추가 7건이 통과했다. 제어권 상실·Disable·Stop의
+  여섯 가지 순서, 서로 다른 축에 걸친 정지 출력, 다축 Disable 부분 실패, Reset 전송 전 취소,
+  지속 Fault와 준비 시간 초과의 응답 차이, Warning만 있는 상태의 Reset을 확인했다.
+  Mock에서는 Fault ACK 0건과 Reset 펄스를 확인했으며 B7이 내려갈 때까지 Warning이 유지됐다.
+
+## 실축 Z Warning 단독 Reset 및 완료 · 2026-12-16
+
+- DT-Demo의 운영 서버에서 실축 Z(축 2)가 Servo Off, Fault 없음, Warning 발생 상태인 것을 확인했다.
+  `system/axis/fault_reset`을 축 2에만 한 번 보냈다. Enable과 이동 명령은 보내지 않았다.
+- `python-166986-3`은 129.26 ms에 한 번 성공 응답했다. 제어 및 조회 클라이언트가 각각
+  89.489 ms와 89.584 ms 후 처음 수신한 B7 해제 상태는 `0x8233`이었다. 직전 값은 `0x82B3`이었다.
+  B3는 0을 유지했고 내부 Fault ACK는 0건이었다. 축 2의 `AXIS_DRIVE_WARNING`은 해제됐으며
+  Soft ESC 축 3과 5의 기존 Warning은 그대로 남았다.
+- 응답 대기 중 다른 연결에서 상태 조회 3건이 완료됐고 제어 연결은 Heartbeat 2회와 Feedback 2회를
+  수신했다. 시험 중 최대 Heartbeat 수신 간격은 100.08 ms, 최대 상태 조회 응답 시간은 41.408 ms였다.
+  두 TCP 세션 모두 재접속이 없었고 명시적 반환까지 제어권을 유지했다.
+- 별도 관찰로, 응답 1.05초 뒤 제어 클라이언트의 한 표본에서 축 1 속도 `-1.0`이 기록돼 시험 도구의
+  전축 속도 0 검사가 실패했다. 원인과 실제 미세 이동 여부는 미확정이다. 두 클라이언트의 93개
+  Feedback 표본에서 전축 Servo Off와 위치 불변, 축 2 속도 0을 확인했다. 추가 Reset 없이 원본 기록으로
+  대상 축의 Warning 해제와 통신 유지 조건을 검증했다.
+- 실축 Z는 시험 전후 3.028 mm로 서버의 하한 5.000 mm 밖에 있었다. Warning 해제로 위치가
+  한계 안에 복귀했음을 판단할 수 없다. 실축 X와 Y도 당시 서버의 설정 한계 밖에 있었다.
+- TD-056의 정상 주기 처리와 통신 유지 검증을 완료했다. 단일 SDO 전송 자체의 비동기화는 TD-058에 남긴다.

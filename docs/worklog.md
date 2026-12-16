@@ -70,6 +70,17 @@
 - [TD-058 상세 결과](tasks/td/TD-058-nonblocking-ethercat-sdo.md)에 기능 시험 범위와 측정값을 기록했다.
   이 단계에서 실제 포트 송수신은 검증하지 않았다.
 
+### TD-056 Linux 실장비 및 통신 지연 검증 완료
+
+- 실축 3대와 Soft ESC 3축, CPX 2개 스테이션에서 Fault Reset·Enable·Disable·모드 전환을 확인했다.
+- CPX AP 읽기 도중 실제·가상 X축 Stop과 Disable이 다음 PDO에 반영됐다. 정상 운전 중 SDO 138건은
+  주기당 최대 1건이었고 `read_state()` 중복 호출 및 시험 구간 내 TCP 단절은 없었다.
+- 기존 회귀 170건과 시험용 추가 7건 통과. 운영 컨테이너 복원과 제어권 해제를 확인했다.
+- 실축 Z Warning 단독 Reset은 129.26 ms에 성공했다. 축 2의 B7과 서버 Warning은 해제됐고
+  TCP 두 연결과 제어권이 유지됐다. 시험 후 제어권을 반환했다.
+- 별도 전축 속도 검사에서 축 1의 단일 비영속도 표본이 검출됐다. 해당 표본과 한계 밖 위치,
+  원본 재검증 결과를 [TD-056 상세 결과](tasks/td/TD-056-axis-fault-reset-heartbeat.md)에 기록했다.
+
 ## 2026-12-11
 
 ### TD-058 기능 검증 순서 및 Linux 실측 기준 확정

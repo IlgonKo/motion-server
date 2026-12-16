@@ -558,6 +558,12 @@ Profile:
 }
 ```
 
+> **구버전 CMMT-AS 호환성**
+> Motion Server는 PP Profile Jerk를 `0x60A4:01`로만 읽고 쓴다.
+> `0x60A4:00`에 Jerk 값을 제공하는 구버전 CMMT-AS에서는 이 기능을 지원하지 않는다.
+> 이 경우 기동 시 해당 축의 `profile_settings` 네 값이 모두 0으로 표시될 수 있다.
+> `profile_jerk`를 생략해도 설정 후 값을 다시 읽는 과정에서 `system/axis/profile`이 실패할 수 있다.
+
 Motion limits:
 
 ```json
