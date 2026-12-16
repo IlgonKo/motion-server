@@ -100,7 +100,10 @@ Axis/IO Control Panel or reference client
 ## Real Festo CMMT path
 
 The real-drive path runs PySOEM on the PC that is
-physically connected to the EtherCAT device.
+physically connected to the EtherCAT device. The cyclic SDO path requires the
+[patched PySOEM wheel](packaging/pysoem/README.md). The Windows packaging
+script and Linux Dockerfile build it from the same pinned source. Rebuild any
+existing Docker image before using this version with EtherCAT.
 
 ```text
 Axis/IO Control Panel or reference client

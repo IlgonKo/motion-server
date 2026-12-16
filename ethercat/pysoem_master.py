@@ -3,18 +3,18 @@ from pathlib import Path
 import sys
 import time
 
+from ethercat.coe_sdo import sdo_abort
 from ethercat.distributed_clock import DistributedClock, _DcTimeUnwrapper
 from ethercat.exceptions import EtherCATDiscoveryException, EtherCATStateTransitionException
 from ethercat.master_pdo_runtime import MasterPdoRuntime
-from ethercat.sdo_access import SdoAccess
+from ethercat.pysoem_mailbox import PysoemMailbox
+from ethercat.sdo_access import SdoAccess, SdoPlanner
 from ethercat.working_counter import WorkingCounter
 from motion_server.failure import (
     CommunicationException,
     CommunicationTimeoutException,
     ConfigurationException,
-    DeviceRejectedException,
     MotionServerException,
-    SdoObjectNotFoundException,
 )
 
 
@@ -23,13 +23,11 @@ AL_STATUS_DESCRIPTIONS = {
     0x001E: "Invalid input configuration",
     0x001F: "Invalid watchdog configuration",
 }
-SDO_OBJECT_NOT_FOUND_ABORT_CODES = frozenset({0x06020000, 0x06090011})
-SDO_TIMEOUT_ABORT_CODES = frozenset({0x05040000})
 SDO_COMMUNICATION_RETRY_COUNT = 3
 SDO_COMMUNICATION_RETRY_DELAY_S = 0.02
 
 
-class PySOEMMaster:
+class PySOEMMaster(SdoPlanner):
     def __init__(
         self,
         interface_name,
@@ -52,6 +50,7 @@ class PySOEMMaster:
             self.sync_mode = 0
         self.dc_sync0_shift_time = int(dc_sync0_shift_time)
         self.sdo = SdoAccess(self)
+        self.sdo_mailbox = PysoemMailbox(self)
 
         self.dc = DistributedClock()
         self.working_counter = WorkingCounter()
@@ -252,6 +251,7 @@ class PySOEMMaster:
 
     def close(self):
         master = self._master
+        self.sdo_mailbox.reset()
         self._master = None
         self._reset_processdata_state()
         self._emergency_callbacks = []
@@ -259,6 +259,8 @@ class PySOEMMaster:
             master.close()
 
     def write_sdo(self, slave_index, index, subindex, payload):
+        if self._sdo_plan is not None:
+            return self._sdo_plan.write(slave_index, index, subindex, payload)
         self._require_connected()
         self._with_sdo_communication_retry(
             "sdo_write",
@@ -272,6 +274,8 @@ class PySOEMMaster:
         )
 
     def read_sdo(self, slave_index, index, subindex, size):
+        if self._sdo_plan is not None:
+            return self._sdo_plan.read(slave_index, index, subindex, size)
         self._require_connected()
         return self._with_sdo_communication_retry(
             "sdo_read",
@@ -317,15 +321,7 @@ class PySOEMMaster:
 
         sdo_error_type = getattr(self._pysoem, "SdoError", ())
         if isinstance(exception, sdo_error_type):
-            abort_code = int(exception.abort_code)
-            if abort_code in SDO_OBJECT_NOT_FOUND_ABORT_CODES:
-                raise SdoObjectNotFoundException(index, subindex) from exception
-            if abort_code in SDO_TIMEOUT_ABORT_CODES:
-                raise CommunicationTimeoutException(operation) from exception
-            raise DeviceRejectedException(
-                operation,
-                device_code=abort_code,
-            ) from exception
+            raise sdo_abort(operation, index, subindex, int(exception.abort_code)) from exception
 
         if self._is_sdo_communication_exception(exception):
             raise CommunicationException(operation) from exception
@@ -427,6 +423,7 @@ class PySOEMMaster:
         except Exception as exception:
             self._raise_processdata_exception(exception, "processdata_receive")
         self._record_dc_sample()
+        self.sdo_mailbox.after_processdata()
         try:
             payloads = self._validate_input_payloads()
         except Exception as exception:
@@ -845,6 +842,12 @@ class PySOEMMaster:
                 "in the Python environment running Motion Server.",
             ) from exc
 
+        if not hasattr(pysoem.Master, "_mbx_poll"):
+            raise ConfigurationException(
+                "MOTION_SERVER_BACKEND",
+                "The cyclic PySOEM wheel is required. Run "
+                "python packaging/pysoem/build_wheel.py --install or rebuild the image.",
+            )
         self._pysoem = pysoem
         return self._pysoem
 

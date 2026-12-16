@@ -93,6 +93,13 @@ def main():
     errors, files = inspect(root)
     try:
         build_info = load_build_info(root)
+        transport = build_info.get('ethercat_transport', {})
+        if not transport.get('soem') or '+motion.' not in transport.get('pysoem', ''):
+            errors.append('Missing cyclic PySOEM build information')
+        native = [f['sha256'] for f in files if f['path'].startswith('_internal/pysoem/')
+                  and f['path'].endswith('.pyd')]
+        if native != [transport.get('native_sha256')]:
+            errors.append('Packaged PySOEM does not match the verified native module')
     except (OSError, ValueError) as exc:
         build_info = {}
         errors.append(f'Invalid build provenance: {exc}')

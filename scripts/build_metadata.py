@@ -23,7 +23,15 @@ def source_state(root):
 
 
 def capture(root):
+    import pysoem
+    import pysoem.pysoem as native
+    with Path(native.__file__).open('rb') as stream:
+        native_sha256 = hashlib.file_digest(stream, 'sha256').hexdigest()
     return {
+        'ethercat_transport': {
+            'pysoem': pysoem.__version__, 'soem': pysoem.__motion_soem__,
+            'native_sha256': native_sha256,
+        },
         'version': VERSION,
         'audience': 'internal-dt-demo',
         'built_at_utc': datetime.now(timezone.utc).isoformat(),

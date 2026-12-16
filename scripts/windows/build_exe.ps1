@@ -102,11 +102,19 @@ try {
         if ($LASTEXITCODE -ne 0) {
             throw "Motion Server dependency installation failed"
         }
+        $WheelOptions = @("--install")
+        if (-not (Get-Command cl.exe -ErrorAction SilentlyContinue)) {
+            $WheelOptions += "--zig"
+        }
+        & $Python -B "packaging\pysoem\build_wheel.py" @WheelOptions
+        if ($LASTEXITCODE -ne 0) {
+            throw "Motion Server PySOEM build failed"
+        }
     }
 
-    & $Python -B -c "import pysoem" *> $null
+    & $Python -B "packaging\pysoem\build_wheel.py" --verify
     if ($LASTEXITCODE -ne 0) {
-        throw "PySOEM must be installed in the build Python before packaging real-device support."
+        throw "Install the patched PySOEM wheel before packaging real-device support."
     }
 
     if (Test-Path -LiteralPath $PackageRoot) {

@@ -32,6 +32,25 @@ class SdoPlan:
         return self.decode(data) if self.request.reading else self.result
 
 
+class SdoPlanner:
+    _sdo_plan = None
+
+    def plan_sdo(self, operation):
+        """Resolve the next raw transfer once, inside the single Master loop."""
+        plan = SdoPlan()
+        self._sdo_plan = plan
+        try:
+            result = operation()
+        finally:
+            self._sdo_plan = None
+        if plan.request is not None and plan.request.reading:
+            if result is not plan:
+                raise RuntimeError("Consume SDO read results after yielding the request")
+        else:
+            plan.result = result
+        return plan
+
+
 class SdoAccess:
     """Typed CoE SDO access built on a master's raw SDO transport."""
 

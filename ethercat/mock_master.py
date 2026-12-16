@@ -3,7 +3,7 @@ import time
 from ethercat.distributed_clock import DistributedClock
 from ethercat.master_pdo_runtime import MasterPdoRuntime
 from ethercat.mock_mailbox import MockMailbox
-from ethercat.sdo_access import SdoAccess, SdoPlan
+from ethercat.sdo_access import SdoAccess, SdoPlanner
 from ethercat.working_counter import WorkingCounter
 from motion_server.failure import (
     CommunicationException,
@@ -12,7 +12,7 @@ from motion_server.failure import (
 )
 
 
-class MockMaster:
+class MockMaster(SdoPlanner):
     """Generic in-process EtherCAT transport for virtual slaves."""
 
     def __init__(self, slave_endpoints, *, device_profiles, cycle_time=0.001):
@@ -100,21 +100,6 @@ class MockMaster:
             reset_inputs = getattr(endpoint.virtual_device, "reset_inputs", None)
             if callable(reset_inputs):
                 reset_inputs()
-
-    def plan_sdo(self, operation):
-        """Resolve the next raw transfer once, inside the single Master loop."""
-        plan = SdoPlan()
-        self._sdo_plan = plan
-        try:
-            result = operation()
-        finally:
-            self._sdo_plan = None
-        if plan.request is not None and plan.request.reading:
-            if result is not plan:
-                raise RuntimeError("Consume SDO read results after yielding the request")
-        else:
-            plan.result = result
-        return plan
 
     def write_sdo(self, slave_index, index, subindex, payload):
         if self._sdo_plan is not None:

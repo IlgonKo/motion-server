@@ -1125,7 +1125,7 @@ Tech Debt 상태 값은 `open`, `in_progress`, `complete`를 사용한다.
 - 우선순위: 높음
 - 관련 작업: TD-056
 - 요약: 같은 EtherCAT Master가 운전 중 SDO 송신과 메일박스 응답 확인을 여러 주기로 나눠 PDO와 TCP 처리를 유지한다.
-- 진행: Windows 내장 Mock 6축과 가상 CPX에서 1차 기능 검증 완료. PySOEM/SOEM 패치와 플랫폼별 wheel 빌드가 남았다. Windows PySOEM 및 Linux Soft ESC·실장비 시험은 장비 준비까지 보류한다.
+- 진행: 내장 Mock, 양 플랫폼 wheel 및 Linux 격리 검증 완료. Linux 혼합 구성에서 PRE-OP 읽기 66건 일치, OP 단일 SDO 5개 구간, Soft ESC 응답 지연·누락 6개 구간과 실제 CPX 512바이트 분할 SDO 3개 구간 각 10,000주기 통과. Windows 실통신 및 Linux AP·IO-Link 복합 요청 검증이 남았다.
 - 완료 조건:
   - 같은 Master에서 PDO를 우선 처리하고 Bus당 SDO 동시 진행 1건, PDO 주기당 메일박스 송신 최대 1프레임을 검증한다.
   - 다음 PDO 송신까지 남은 시간이 주기의 10%와 `spin_wait_time` 중 큰 값 이하이면 SDO 통신을 이월하고 기한 만료·취소 처리를 유지한다.

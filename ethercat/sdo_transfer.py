@@ -1,7 +1,7 @@
 """One cyclic SDO transfer. The transport owns frame IDs and mailbox I/O."""
 
 from dataclasses import dataclass
-from enum import Enum, auto
+from enum import Enum
 import time
 
 from motion_server.failure import CommunicationException, CommunicationTimeoutException
@@ -16,10 +16,11 @@ GUARD_RATIO = 0.10
 
 
 class Phase(Enum):
-    CHECK_OUT = auto()
-    SEND = auto()
-    CHECK_IN = auto()
-    RECEIVE = auto()
+    # Wire adapter ABI in packaging/pysoem/motion_mailbox.h.
+    CHECK_OUT = 1
+    SEND = 2
+    CHECK_IN = 3
+    RECEIVE = 4
 
 
 @dataclass(frozen=True)
@@ -83,6 +84,9 @@ class SdoTransfer:
             self.cancel()
             raise reply.abort
         if not reply.ready:
+            if self.phase == Phase.RECEIVE:
+                # An unrelated mailbox message (e.g. EMCY) consumed SM1.
+                self.phase = Phase.CHECK_IN
             return None
         if self.phase == Phase.CHECK_OUT:
             self.phase = Phase.SEND
