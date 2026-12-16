@@ -55,7 +55,7 @@ class ClientTransportTests(unittest.TestCase):
                 logger = Mock()
                 runtime = Mock(logger=logger)
                 client = dict(id=1, conn=connection, close_reason=reason,
-                              pending_responses=[({}, deferred, runtime)])
+                              pending_responses=[({}, deferred, runtime, 0)])
                 close_client(client, runtime, {"command_authority_owner": None})
                 logger.status.assert_called_once_with(f"Client disconnected: id=1 reason={reason}")
                 deferred.cancel.assert_called_once()

@@ -1,7 +1,6 @@
 from motion_server.control.motion_admission import cancel_motion_operations
 from motion_server.control.pdo_contract import require_pdo_fields_for_mode
 from motion_server.device_manager.profile_access import axis_device_profile
-from motion_server.app.cycle import exchange
 from motion_server.api import raise_operation_rejected
 
 
@@ -161,8 +160,6 @@ def configure_mode_code(runtime, mode_name, axis_index=None):
         profile = axis_device_profile(runtime, current_axis)
         code = profile.mode_code(mode_name)
         runtime.slaves[current_axis].rxpdo.mode_of_operation = code
-        profile.configure_mode_code(runtime, current_axis, code)
-    exchange(runtime, cycles=5)
 
 
 def update_motion_mode_summary(state):

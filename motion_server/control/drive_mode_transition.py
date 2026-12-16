@@ -49,9 +49,7 @@ class DriveModeTransition:
                 pdo = self.runtime.slaves[axis].rxpdo
                 pdo.controlword &= ~(0x0070 | 0x1800)
             for axis in self.changing_axes:
-                axis_device_profile(self.runtime, axis).configure_mode_code(
-                    self.runtime, axis, self.requested_modes[axis],
-                )
+                self.runtime.slaves[axis].rxpdo.mode_of_operation = self.requested_modes[axis]
             self.boundary = self.runtime.pdo_command_boundary
             self.deadline = time.monotonic() + self.timeout
             self.words = {

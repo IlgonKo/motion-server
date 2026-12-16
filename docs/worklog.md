@@ -4,6 +4,138 @@
 날짜는 기본적으로 Git commit 날짜를 기준으로 정리했고, 아직 commit되지 않은 작업은 현재 작업일 기준으로 별도 기록한다.
 미완료 기능과 기술 부채는 [Remaining Tasks](remaining_tasks.md)에서 별도로 관리한다.
 
+## 2026-12-11
+
+### TD-058 기능 검증 순서 및 Linux 실측 기준 확정
+
+- 1차 기능 검증은 이 PC의 Windows 내장 Mock과 Motion Server 가상축으로 한정했다.
+  Windows PySOEM 및 Linux Soft ESC·실장비 시험은 장비 준비까지 보류한다.
+- Linux에서는 SDO가 없는 기준 상태와 각 부하 조건을 최소 10,000 PDO 주기씩 측정하고
+  송신 간격·주기 오차·WKC·Heartbeat·TCP 연결과 요청 결과를 비교한다.
+- 구현 전 기존 Mock·가상축·SDO 스케줄러·TCP 관련 회귀 시험 50건 중 49건이 통과했다.
+  가상 저장소 비활성 시 `0x2005:02`의 기대값 0과 실제값 3이 달랐으며 TD-056 기준 시험에서도
+  재현된 항목이다. [TD-058](tasks/td/TD-058-nonblocking-ethercat-sdo.md) 전용 검증은 미실시 상태다.
+
+### TD-058 PDO 송신 여유 시간 확정
+
+- 다음 PDO 송신까지 남은 시간이 `max(cycle_time * 0.10, spin_wait_time)` 이하이면
+  SDO 통신을 이월하되 기한 만료와 취소는 계속 처리한다. 비율은 코드 상수로 관리하고
+  Linux 실측 결과에 따라 조정한다. [TD-058](tasks/td/TD-058-nonblocking-ethercat-sdo.md)
+
+### TD-058 큐 대기와 SDO 전송 제한 시간 확정
+
+- 큐 대기 1초, 단일 SDO 500 ms, 분할 SDO 전체 1초를 초기값으로 정하고 AP·IO-Link Busy는
+  기존 1초를 유지한다. 코드 상수로 관리하고 복합 요청의 전체 응답 시간도 클라이언트별
+  제한 시간과 비교하기로 했다. [TD-058](tasks/td/TD-058-nonblocking-ethercat-sdo.md)
+
+### TD-058 PDO 주기당 SDO 처리량 확정
+
+- Bus당 SDO는 한 건씩 진행하고, 주기당 메일박스 송신 한도는 코드 상수로 기본 1프레임을
+  적용한다. 이전 응답을 처리한 주기에 다음 송신을 허용하되, 응답을 기다리거나 다음 PDO
+  송신이 임박한 경우에는 이후 주기로 넘긴다. [TD-058](tasks/td/TD-058-nonblocking-ethercat-sdo.md)
+
+### TD-058 SDO 재시도와 취소 후 응답 처리 확정
+
+- 읽기 통신 실패 시 최초 기한 안에서 20 ms 간격으로 최초 시도 포함 최대 3회까지 허용한다.
+  SDO Abort를 받거나 쓰기 전달 여부가 불확실하면 재전송하지 않는다. 시간 초과·취소 후
+  이전 응답을 정리하는 동안 해당 slave의 새 SDO 송신을 보류한다.
+  [TD-058](tasks/td/TD-058-nonblocking-ethercat-sdo.md)
+
+### TD-058 SDO 전송 기한 계산 기준 확정
+
+- Master가 첫 메일박스 확인을 시작할 때 SDO 한 건의 완료 기한을 정한다. 분할 전송은
+  마지막 구간까지 같은 기한을 적용하고 큐 대기와 AP·IO-Link Busy 대기는 따로 관리한다.
+  [TD-058](tasks/td/TD-058-nonblocking-ethercat-sdo.md)
+
+### TD-058 첫 검증과 분할 전송 범위 확정
+
+- 첫 검증은 1·2·4바이트 OD 읽기·쓰기로 진행한다. 완료 범위에 AP·IO-Link 등 기존 API가
+  요구하는 분할 전송을 포함했다. [TD-058](tasks/td/TD-058-nonblocking-ethercat-sdo.md)
+
+### TD-058 PySOEM/SOEM 패치 관리와 플랫폼별 wheel 빌드 확정
+
+- Motion Server 저장소에서 공통 패치를 관리하고, 같은 소스로 Windows 패키지용
+  wheel과 Linux Docker용 wheel을 각각 빌드하기로 했다.
+  [TD-058](tasks/td/TD-058-nonblocking-ethercat-sdo.md)
+
+### TD-058 운전 중 SDO 전송 구조 확정
+
+- 단일 EtherCAT Master에서 메일박스 송신, 응답 준비 확인·수신, 완료를 여러 PDO 주기에
+  나누기로 했다. Bus당 SDO 한 건과 작은 OD에서 시작하고, 기존 AP·IO-Link에 필요한
+  분할 전송까지 검증한다. PySOEM/SOEM 수정 범위와 패키징 방식은 논의 중이다.
+  [TD-058](tasks/td/TD-058-nonblocking-ethercat-sdo.md)
+
+### TD-056 구현과 Windows 내장 Mock 1차 검증
+
+- Fault Reset·Homing·Enable·Disable을 정상 PDO 주기로 처리하도록 전환했다. Axis Restart는
+  접수 전에 전축 Servo Off·정지를 확인하고, 운전 중과 기동·복구의 모드 지령은 PDO로 처리한다.
+- AP·IO-Link Busy, 축 설정과 Readback에 Bus 공통 SDO 한도를 적용했다. Windows 내장 Mock
+  6축에 TCP 두 연결로 접속해 제어 명령, 모드 복원, 동시 상태 조회와 연결 유지를 확인했다.
+- 동기 Axis Restart와 시험용 Bus Reconnect 중 Heartbeat 단절이 있었고, 재접속 후 준비 상태
+  및 기존 모드를 확인했다. PySOEM·실장비 검증은 후속 단계다. [TD-056](tasks/td/TD-056-axis-fault-reset-heartbeat.md)
+
+- Windows 변경 경로 회귀 116건과 API 문서 검사가 통과했다. 전체 회귀에서 비활성 가상 저장소의 CMMT 저장 상태 시험 1건이 기준 커밋에서도 실패했다.
+
+### TD-056 운전 중 Bus 공통 SDO 실행 한도 확정
+
+- 운전 중 Bus 전체에서 PDO 주기당 SDO를 최대 1건 진행한다. Busy 상태 조회와 통신
+  재시도도 같은 한도를 공유하며, 기본값은 코드 한 곳에서 관리한다.
+  [TD-056](tasks/td/TD-056-axis-fault-reset-heartbeat.md)
+
+### TD-056 Enable·Disable 전이와 응답 기준 확정
+
+- 실제 송신 이후 새 Statusword에서 축별 전이를 확인한다. 다축의 일부 축만 확인되면
+  기존 부분 실패 응답으로 결과를 보낸다.
+- Disable은 Servo Off를 확인하고 공통 정지는 별도로 판정한다. Axis Restart는 두 조건을
+  모두 요구하며 기존 정지 출력 우선순위를 유지한다. [TD-056](tasks/td/TD-056-axis-fault-reset-heartbeat.md)
+
+### TD-056 기동·재연결 모드와 축 설정 Readback 기준 확정
+
+- 기동·재연결에서 `0x6060`은 RxPDO로 전달하고 OP 이후 새 TxPDO의 Mode Display를 확인한다.
+- 축 설정 쓰기·Readback을 주기별로 나누고 부분 쓰기 실패와 `0x6081` PDO 동기화를 포함한
+  TD-025 캐시 계약을 유지하기로 했다. [TD-056](tasks/td/TD-056-axis-fault-reset-heartbeat.md)
+
+### TD-056 AP·IO-Link Busy 처리와 axis/mode PDO 전용 처리 확정
+
+- Busy 재조회를 정상 PDO 주기 사이에 예약하고 같은 접근 객체는 직렬화한다. 운전 중
+  `axis/mode`는 `0x6060` RxPDO 송신과 새 `0x6061` TxPDO 확인으로 처리하기로 했다.
+- 기동·복구에서도 같은 OD를 RxPDO와 SDO에 쓰는 경로를 확인했다. OP 전후의 출력 적용과
+  모드 확인이 핵심이며, 기동·복구에 대한 변경 여부는 후속 논의로 남겼다.
+  [TD-056](tasks/td/TD-056-axis-fault-reset-heartbeat.md)
+
+### TD-056 장치 상태 조회 기준 확정 및 TD-058 등록
+
+- 정상 운전에서는 지연 응답에 유효 PDO·WKC와 Bus 세션 상태를 활용해 중복
+  `read_state()` 호출을 줄이기로 했다. [TD-056](tasks/td/TD-056-axis-fault-reset-heartbeat.md)
+- Windows PySOEM 1.1.13과 번들 SOEM을 확인했다. SDO 송신·응답 확인 분리를
+  [TD-058](tasks/td/TD-058-nonblocking-ethercat-sdo.md)에 별도 등록했다.
+
+### TD-056 Axis Restart 접수 조건 확정
+
+- 대상 축과 같은 Bus의 전축에서 Servo Off·정지가 확인됐을 때만 Axis Restart를 접수한다.
+  미충족 요청은 즉시 거부한다. 기존 자동 Disable 준비와 별도 1초 대기 대신 접수 시 상태를
+  확인한 뒤 지정 축의 Restart와 기존 Bus 복구를 진행한다. [TD-056](tasks/td/TD-056-axis-fault-reset-heartbeat.md)
+
+### TD-056 Homing 재발 방지 조건 확정
+
+- TD-049·051의 Halt 해제, 새 Mode Display 확인과 중복 Home 거부를 유지하기로 했다.
+  Windows 기준 코드에서 관련 단위 및 격리 Mock TCP 시험 27건을 통과했다.
+  [TD-056](tasks/td/TD-056-axis-fault-reset-heartbeat.md)에 수정본의 재검증 조건을 기록했다.
+
+### TD-056 Fault Reset 상태 전이와 응답·ACK 확정
+
+- 정상 PDO에서 Reset 펄스, Fault 확인, 축 준비를 각각 진행한다. 펄스 전달 뒤 Fault가
+  남으면 Feedback에 표시하며, Fault 해제 뒤의 준비 전이 timeout은 Fail로 보고한다.
+- 서버 내부 Fault ACK는 펄스 전달을 확인한 축에 적용한다. 드라이브 Warning 표시는
+  Statusword B7을 따른다. [TD-056](tasks/td/TD-056-axis-fault-reset-heartbeat.md)에 기록했다.
+
+### TD-056 메인 루프 책임과 정지 출력 우선순위 확정
+
+- 명령의 상태 전이는 정상 PDO 주기마다 진행한다. 같은 축에 출력이 겹치면 제어권 상실,
+  Disable, Stop 순으로 반영한다. 명시적 제어권 반환은 기존 Stop·정지 확인 절차를 따른다.
+- 합의된 범위와 Windows 내장 Mock 1차 검증 계획을 Windows 시험 체크아웃의
+  [TD-056](tasks/td/TD-056-axis-fault-reset-heartbeat.md)에 반영했다.
+
 ## 2026-12-10
 
 ### TD-057 명시적 PV 모드 전환과 속도 지령 분리

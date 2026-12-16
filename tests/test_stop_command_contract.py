@@ -28,6 +28,9 @@ class ReceivePdo:
 
 class StopRuntime:
     pdo_command_boundary = 0
+    pdo_feedback_cycle = 0
+    pdo_feedback_valid = True
+    cycle_time = 0.01
 
     def __init__(self, axes):
         self.slaves = axes
@@ -35,6 +38,17 @@ class StopRuntime:
         self.velocity_commands = {}
         self.synced_trajectory_axes = []
         self.motion_targets = None
+
+    def observe_controlwords(self):
+        self.pdo_feedback_cycle += 1
+        self.pdo_command_boundary = self.pdo_feedback_cycle
+        self.pdo_feedback_commands = tuple(
+            (getattr(s.rxpdo, "mode_of_operation", 1), s.rxpdo.controlword)
+            for s in self.slaves
+        )
+        for slave in self.slaves:
+            word = slave.rxpdo.controlword
+            slave.txpdo.statusword = 0x27 if word & 8 else 0x23
 
     def hold_axes(self, target_positions, axis_indices):
         positions = list(target_positions)
@@ -200,18 +214,18 @@ class DisableCommandContractTest(unittest.TestCase):
                 scope = "axes" if len(axis_ids) > 1 else "axis"
                 outputs = []
 
-                def record_exchange(runtime, *, cycles):
+                def confirm(pending):
                     outputs.append([
                         (s.rxpdo.controlword, s.rxpdo.target_velocity, getattr(s.rxpdo, "velocity_offset", 0))
                         for s in runtime.slaves
                     ])
 
-                with (
-                    patch("motion_server.handlers.command.axis_state.exchange", side_effect=record_exchange),
-                    patch("motion_server.handlers.command.axis_state.axes_status_message", return_value={}),
-                ):
-                    disable(dict(cmd=f"system/{scope}/disable", **args), runtime, state, client)
-                    enable(dict(cmd=f"system/{scope}/enable", **args), runtime, state, client)
+                    runtime.observe_controlwords()
+                    self.assertIsNotNone(pending.poll())
+
+                with patch("motion_server.handlers.command.axis_state.axes_status_message", return_value={}):
+                    confirm(disable(dict(cmd=f"system/{scope}/disable", **args), runtime, state, client))
+                    confirm(enable(dict(cmd=f"system/{scope}/enable", **args), runtime, state, client))
 
                 for axis_index in axis_ids:
                     self.assertEqual(outputs[0][axis_index], (0x0007, 0, 0))
@@ -228,15 +242,16 @@ class DisableCommandContractTest(unittest.TestCase):
                  error=OSError("target velocity write failed")),
             axis(enabled=True, controlword=0x000F, actual_position=2.0, target_velocity=100),
         ])
-        with patch("motion_server.handlers.command.axis_state.exchange") as exchange:
-            result = disable({"cmd": "system/axes/disable", "axes": [0, 1]}, runtime,
-                             stop_state(["pv", "pv"]), {"id": 1})
+        pending = disable({"cmd": "system/axes/disable", "axes": [0, 1]}, runtime,
+                          stop_state(["pv", "pv"]), {"id": 1})
+        self.assertIsNone(pending.poll())
+        runtime.observe_controlwords()
+        result = pending.poll()
         self.assertIsInstance(result, PartialFailure)
         self.assertEqual(result.succeeded, [1])
         self.assertEqual(result.failed[0].target, 0)
         self.assertIsInstance(result.failed[0].exception, DeviceAccessException)
         self.assertEqual([s.rxpdo.controlword for s in runtime.slaves], [0x0007, 0x0007])
-        exchange.assert_called_once_with(runtime, cycles=3)
 
 
 if __name__ == "__main__":

@@ -94,11 +94,6 @@ def build_motion_server_config(
         feedback_period=number(values, "MOTION_SERVER_FEEDBACK_PERIOD", 0.05),
         heartbeat_period=number(values, "MOTION_SERVER_HEARTBEAT_PERIOD", 0.05),
         heartbeat_timeout=number(values, "MOTION_SERVER_HEARTBEAT_TIMEOUT", 0.2),
-        axis_restart_disable_settle_time=number(
-            values,
-            "MOTION_SERVER_AXIS_RESTART_DISABLE_SETTLE_TIME",
-            1.0,
-        ),
         bus_reconnect_timeout=number(
             values,
             "MOTION_SERVER_BUS_RECONNECT_TIMEOUT",
@@ -374,8 +369,6 @@ def validate_motion_server_config(config):
         raise ValueError("Motion Server Heartbeat period must be > 0")
     if config.server.heartbeat_timeout <= config.server.heartbeat_period:
         raise ValueError("Motion Server Heartbeat timeout must be greater than period")
-    if config.server.axis_restart_disable_settle_time < 0.0:
-        raise ValueError("Axis restart disable settle time must be >= 0")
     if config.server.bus_reconnect_timeout <= 0.0:
         raise ValueError("Bus reconnect timeout must be > 0")
     if config.server.axis_restart_timeout <= 0.0:

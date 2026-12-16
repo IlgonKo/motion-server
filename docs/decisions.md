@@ -642,8 +642,9 @@ Device Profile + ESI
   - 별도 recovery worker는 두지 않는다. 동기 recovery 동안 같은 server loop의 다른 API 처리는
     일시 정지한다. TCP listener는 유지하지만 client 연결 및 authority 보존은 보장하지
     않으며, 복구 중 연결 단절에는 DEC-056과 기존 owner 연결 종료 안전 처리를 적용한다.
-  - Axis restart 전에 전체 Axis의 homing/trajectory를 중단하고 실제 위치 hold와 disable을
-    완료한다. recovery 후 자동 enable 또는 이전 motion 재개는 하지 않는다.
+  - TD-056부터 Axis restart는 대상 축과 같은 Bus의 전축 Servo Off와 공통 정지가
+    확인된 경우에만 접수한다. 조건 미충족 요청은 즉시 거부한다. recovery 후 Enable은
+    명시적 사용자 명령으로 수행한다.
   - Axis restart가 의도적으로 발생시키는 transport 단절은 성공 경로에서 Bus Fault로 생성하지
     않는다. Axis restart coordinator가 slave 재발견, process image 재구성, OP 및 WKC 검증까지
     같은 요청 안에서 수행하므로 별도 Bus reconnect도 요구하지 않는다. 이 내부 복구가 실패해

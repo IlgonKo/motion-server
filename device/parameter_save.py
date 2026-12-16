@@ -7,3 +7,4 @@ from typing import Callable
 class PendingParameterSave:
     poll: Callable
     cancel: Callable
+    poll_steps: Callable

@@ -1,14 +1,12 @@
 import time
 
 from motion_server.device_manager.profile_access import axis_device_profile
-from motion_server.app.cycle import exchange
 from motion_server.control.motion_admission import require_motion_idle
 from motion_server.api.encoder import public_homing_state
 from motion_server.control.axis_operations import (
     axis_count,
     clear_axis_velocity_command,
     configure_mode_code,
-    configure_motion_mode,
     disabled_operation_axes,
     hold_axis_at_actual_position,
     update_motion_mode_summary,
@@ -17,7 +15,7 @@ from motion_server.api import parse_axis_indices
 from motion_server.api.encoder import status_data
 from motion_server.api.deferred import DeferredResponse
 from motion_server.failure import (
-    AuthorityRequiredException, DeviceAccessException, InvalidArgumentException,
+    AuthorityRequiredException, InvalidArgumentException,
     InvalidStateException, MotionServerException, OperationConflictException,
     OperationTimeoutException,
 )
@@ -69,51 +67,96 @@ def set_homing_start_bit(runtime, axis_indices, enabled):
         slave.rxpdo.controlword = controlword
 
 
+def _capture_homing_output(runtime, homing, axes):
+    homing["_boundary"] = runtime.pdo_command_boundary
+    homing["_output"] = {
+        axis: (int(runtime.slaves[axis].rxpdo.mode_of_operation),
+               int(runtime.slaves[axis].rxpdo.controlword))
+        for axis in axes
+    }
+
+
+def _homing_output_confirmed(runtime, homing, axes, *, cycles=1):
+    return (
+        runtime.pdo_feedback_valid
+        and runtime.pdo_feedback_cycle >= homing["_boundary"] + cycles
+        and all(runtime.pdo_feedback_commands[axis] == homing["_output"][axis]
+                for axis in axes)
+    )
+
+
 def finish_homing(runtime, state, result, message):
     homing = state.get("homing", {})
+    if homing.get("_restoring"):
+        if result == "stopped":
+            homing["_result"] = result
+            homing["_result_message"] = message
+        return
     axes = [
         axis for axis in homing.get("axes", [])
         if axis not in homing.get("fault_cancelled_axes", [])
     ]
     if not axes:
         return
-
-    if result == "stopped":
-        # Invalidate any pending start before sending the cancellation. A
-        # restored PV/PP/CSP mode must receive neutral outputs on its first PDO.
-        homing.pop("_start_pending", None)
-        homing.update(active=False, state=result, message=message)
-    set_homing_start_bit(runtime, axes, False)
-    if result == "stopped":
-        try:
-            for axis in axes:
-                clear_axis_velocity_command(runtime, axis)
-                hold_axis_at_actual_position(runtime, state, axis)
-        except (AttributeError, IndexError, OSError, TypeError, ValueError) as exc:
-            raise DeviceAccessException("homing_stop") from exc
-    exchange(runtime, cycles=2)
-
-    original_modes = homing.get("original_motion_modes", {})
-    for axis_index in axes:
-        original_mode = original_modes.get(axis_index)
-        if original_mode in axis_device_profile(runtime, axis_index).MOTION_MODES:
-            configure_motion_mode(runtime, original_mode, axis_index)
-            state["motion_modes"][axis_index] = original_mode
-
-    update_motion_mode_summary(state)
-    if homing.get("fault_cancelled_axes") and result == "complete":
-        result = "fault"
-        message = "Drive Fault cancelled axis motion."
     homing.pop("_start_pending", None)
-    homing["active"] = False
-    homing["state"] = result
-    homing["message"] = message
-    runtime.logger.status(
-        "Homing finished: "
-        f"state={result} axes={axes} message={message} "
-        f"modes={state['motion_modes']} "
-        f"controlwords={[f'0x{runtime.slaves[index].rxpdo.controlword:04X}' for index in axes]}",
-    )
+    set_homing_start_bit(runtime, axes, False)
+    temporary_halt = set()
+    if result == "stopped":
+        for axis in axes:
+            clear_axis_velocity_command(runtime, axis)
+            hold_axis_at_actual_position(runtime, state, axis)
+            pdo = runtime.slaves[axis].rxpdo
+            profile = axis_device_profile(runtime, axis)
+            if pdo.mode_of_operation == profile.HOMING_MODE and pdo.controlword & 8 and not pdo.controlword & 0x100:
+                pdo.controlword |= 0x100
+                temporary_halt.add(axis)
+    homing.update(_restoring=True, _temporary_halt=temporary_halt, _result=result, _result_message=message,
+                  _restore_deadline=time.monotonic() + HOMING_MODE_TIMEOUT_SECONDS,
+                  _restore_requested=False)
+    _capture_homing_output(runtime, homing, axes)
+
+
+def _continue_homing_restore(runtime, state, homing):
+    axes = [axis for axis in homing["axes"] if axis not in homing.get("fault_cancelled_axes", ())]
+    timed_out = time.monotonic() >= homing["_restore_deadline"]
+    if not timed_out and axes:
+        # Stop, Disable or disconnect may replace the controlword while the
+        # restore is pending. Wait for that replacement to be sent first.
+        if any(int(runtime.slaves[axis].rxpdo.controlword) != homing["_output"][axis][1]
+               for axis in axes):
+            _capture_homing_output(runtime, homing, axes)
+            return
+        if not _homing_output_confirmed(runtime, homing, axes, cycles=1 if homing["_restore_requested"] else 2):
+            return
+        if not homing["_restore_requested"]:
+            for axis in axes:
+                original = homing["original_motion_modes"][axis]
+                configure_mode_code(runtime, original, axis)
+                state["motion_modes"][axis] = original
+            update_motion_mode_summary(state)
+            homing["_restore_requested"] = True
+            _capture_homing_output(runtime, homing, axes)
+            return
+        if any(int(runtime.slaves[axis].txpdo.mode_of_operation_display) != homing["_output"][axis][0]
+               for axis in axes):
+            return
+
+    if not timed_out:
+        # Once neutral PV output and its mode are confirmed, return to the
+        # normal zero-velocity Stop behavior. A disabled axis stays disabled.
+        for axis in homing["_temporary_halt"].intersection(axes):
+            pdo = runtime.slaves[axis].rxpdo
+            if state["motion_modes"][axis] == "pv" and pdo.controlword & 8:
+                pdo.controlword &= ~0x100
+    result = homing["_result"]
+    message = homing["_result_message"]
+    if timed_out:
+        result, message = "error", "Homing mode restore timed out."
+    elif homing.get("fault_cancelled_axes") and result == "complete":
+        result, message = "fault", "Drive Fault cancelled axis motion."
+    homing.pop("_restoring", None)
+    homing.update(active=False, state=result, message=message)
+    runtime.logger.status(f"Homing finished: state={result} axes={axes} message={message}")
 
 
 def start_homing(message, runtime, state, client):
@@ -155,43 +198,29 @@ def start_homing(message, runtime, state, client):
         if (state.get("homing") is not homing or not homing.get("active")
                 or not homing.get("_start_pending")):
             return
-        # No SDO or blocking exchange during teardown. Keep Enable/Reset bits
-        # unchanged and do not overwrite the per-axis Drive Fault response.
-        for axis_index in axis_indices:
-            if axis_index in homing.get("fault_cancelled_axes", []):
-                continue
-            slave = runtime.slaves[axis_index]
-            slave.rxpdo.controlword = (
-                int(slave.rxpdo.controlword)
-                & ~axis_device_profile(runtime, axis_index).HOMING_START_BIT
-            ) | (1 << 8)
-            profile = axis_device_profile(runtime, axis_index)
-            if int(slave.rxpdo.mode_of_operation) == profile.HOMING_MODE:
-                # Restore the requested mode with Halt retained; never resume
-                # a previous velocity command when preparation fails.
-                slave.rxpdo.mode_of_operation = profile.mode_code(original_modes[axis_index])
-                state["motion_modes"][axis_index] = original_modes[axis_index]
-        update_motion_mode_summary(state)
-        homing.update(active=False, state=result, message=message_text)
-        homing.pop("_start_pending", None)
+        # Keep the stopped output in the old mode until cyclic PDO confirms
+        # transmission. A disconnect can still replace it with Servo Off.
+        axes = [axis for axis in axis_indices if axis not in homing.get("fault_cancelled_axes", ())]
+        if not axes:
+            homing.pop("_start_pending", None)
+            homing.update(active=False, state=result, message=message_text)
+            return
+        for axis in axes:
+            pdo = runtime.slaves[axis].rxpdo
+            pdo.controlword |= 1 << 8
+            clear_axis_velocity_command(runtime, axis)
+            hold_axis_at_actual_position(runtime, state, axis)
+        finish_homing(runtime, state, result, message_text)
+        homing.update(state=result, message=message_text)
 
-    try:
-        # Deliver Start=0 before the SDO mode request can change device mode.
-        set_homing_start_bit(runtime, axis_indices, False)
-        exchange(runtime, cycles=2)
-        for axis_index in axis_indices:
-            configure_mode_code(runtime, "homing", axis_index)
-            state["motion_modes"][axis_index] = "homing"
-        update_motion_mode_summary(state)
-    except Exception:
-        # Cleanup of a partially issued start preparation, then preserve cause.
-        abort_start("error", "Homing mode request failed.")
-        raise
+    set_homing_start_bit(runtime, axis_indices, False)
+    _capture_homing_output(runtime, homing, axis_indices)
+    phase = "start_low"
 
     deadline = time.monotonic() + HOMING_MODE_TIMEOUT_SECONDS
 
     def checked_statuses():
-        if state.get("homing") is not homing or not homing.get("active"):
+        if state.get("homing") is not homing or not homing.get("_start_pending"):
             raise InvalidStateException(command, "homing_start_cancelled")
         if (state.get("command_authority_owner") != client["id"]
                 or state.get("authority_release")):
@@ -202,12 +231,6 @@ def start_homing(message, runtime, state, client):
         homing["per_axis"] = statuses
         if any(status["fault"] or not status["operation_enabled"] for status in statuses):
             raise InvalidStateException(command, "axis_disabled_or_fault")
-        if any(
-            int(runtime.slaves[axis].rxpdo.mode_of_operation)
-            != axis_device_profile(runtime, axis).HOMING_MODE
-            for axis in axis_indices
-        ):
-            raise InvalidStateException(command, "homing_mode_request_changed")
         return statuses
 
     def modes_ready(statuses):
@@ -217,38 +240,49 @@ def start_homing(message, runtime, state, client):
         )
 
     def poll_start():
+        nonlocal phase
         try:
-            statuses = checked_statuses()
             if time.monotonic() >= deadline:
-                raise OperationTimeoutException(
-                    "homing_mode_transition", HOMING_MODE_TIMEOUT_SECONDS,
-                )
-            if not modes_ready(statuses):
-                return None
-            # Only release Halt once every selected device confirms Homing mode.
-            for axis_index in axis_indices:
-                slave = runtime.slaves[axis_index]
-                slave.rxpdo.controlword = int(slave.rxpdo.controlword) & ~(1 << 8)
-            exchange(runtime, cycles=2)
+                raise OperationTimeoutException("homing_mode_transition", HOMING_MODE_TIMEOUT_SECONDS)
             statuses = checked_statuses()
-            if not modes_ready(statuses):
-                raise InvalidStateException(command, "homing_mode_lost_before_start")
-            initial_referenced = {status["axis"]: status["referenced"] for status in statuses}
-            homing["initial_referenced"] = initial_referenced
-            homing["referenced_seen_low"] = {
-                axis: not referenced for axis, referenced in initial_referenced.items()
-            }
-            set_homing_start_bit(runtime, axis_indices, True)
-            exchange(runtime, cycles=2)
-            homing.pop("_start_pending", None)
-            homing.update(state="running", start_time=time.monotonic())
-            runtime.logger.status(
-                f"Received {command}: axes={axis_indices} "
-                f"original_modes={original_modes} initial_referenced={initial_referenced} "
-                f"mode_displays={[status['mode_display'] for status in statuses]} "
-                f"controlwords={[f'0x{runtime.slaves[index].rxpdo.controlword:04X}' for index in axis_indices]}",
-            )
-            return status_data(homing_status_message(runtime, state))
+            if not _homing_output_confirmed(runtime, homing, axis_indices):
+                return None
+            if phase == "start_high":
+                for status in statuses:
+                    if not status["referenced"]:
+                        homing["referenced_seen_low"][status["axis"]] = True
+            if phase != "mode" and not _homing_output_confirmed(runtime, homing, axis_indices, cycles=2):
+                return None
+            if phase == "start_low":
+                for axis in axis_indices:
+                    configure_mode_code(runtime, "homing", axis)
+                    state["motion_modes"][axis] = "homing"
+                update_motion_mode_summary(state)
+                phase = "mode"
+            elif phase == "mode":
+                if not modes_ready(statuses):
+                    return None
+                for axis in axis_indices:
+                    runtime.slaves[axis].rxpdo.controlword &= ~(1 << 8)
+                phase = "halt_clear"
+            elif phase == "halt_clear":
+                if not modes_ready(statuses):
+                    raise InvalidStateException(command, "homing_mode_lost_before_start")
+                homing["initial_referenced"] = {
+                    status["axis"]: status["referenced"] for status in statuses
+                }
+                homing["referenced_seen_low"] = {
+                    axis: not referenced for axis, referenced in homing["initial_referenced"].items()
+                }
+                set_homing_start_bit(runtime, axis_indices, True)
+                phase = "start_high"
+            else:
+                homing.pop("_start_pending", None)
+                homing.update(state="running", start_time=time.monotonic())
+                runtime.logger.status(f"Received {command}: axes={axis_indices} original_modes={original_modes}")
+                return status_data(homing_status_message(runtime, state))
+            _capture_homing_output(runtime, homing, axis_indices)
+            return None
         except Exception as exception:
             if isinstance(exception, MotionServerException):
                 exception.operation_context = {
@@ -265,13 +299,15 @@ def start_homing(message, runtime, state, client):
             )
             raise
 
-    result = poll_start()
-    return DeferredResponse(poll_start, abort_start) if result is None else result
+    return DeferredResponse(poll_start, abort_start)
 
 
 def update_homing_state(runtime, state):
     homing = state.get("homing", {})
     if not homing.get("active") or homing.get("_start_pending"):
+        return
+    if homing.get("_restoring"):
+        _continue_homing_restore(runtime, state, homing)
         return
 
     axes = [

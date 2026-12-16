@@ -6,6 +6,7 @@ from datetime import datetime, timezone
 
 from configuration.models import CmmtDeviceConfig
 from motion_server.handlers.command.homing import update_homing_state
+from motion_server.app.cyclic_sdo import CyclicSdoScheduler
 from motion_server.app.cycle import CycleStats, exchange, wait_until_cycle_time
 from motion_server.app.listener import open_listener
 from motion_server.control.axis_units import (
@@ -135,6 +136,8 @@ def run_server_loop(
         server_session=state["server_session"],
     )
 
+    runtime.cyclic_sdo = CyclicSdoScheduler(runtime.ethercat_master, state)
+
     while True:
         if dc_absolute_shift:
             try:
@@ -142,6 +145,7 @@ def run_server_loop(
                 update_active_trajectory(runtime, state)
                 runtime.prepare_processdata()
             except CommunicationException as exception:
+                runtime.cyclic_sdo.cancel_all()
                 mark_bus_disconnected(state, exception)
                 action = run_bus_disconnected_loop(
                     server,
@@ -196,6 +200,7 @@ def run_server_loop(
                     dc_cycle_scheduler=dc_cycle_scheduler,
                 )
         except CommunicationException as exception:
+            runtime.cyclic_sdo.cancel_all()
             mark_bus_disconnected(state, exception)
             action = run_bus_disconnected_loop(
                 server,
@@ -216,6 +221,7 @@ def run_server_loop(
         try:
             diagnostic_monitor.update(runtime)
         except CommunicationException as exception:
+            runtime.cyclic_sdo.cancel_all()
             mark_bus_disconnected(state, exception)
             action = run_bus_disconnected_loop(
                 server,
@@ -332,8 +338,18 @@ def run_server_loop(
 
         action = requested_server_action(state)
         if action is not None:
+            runtime.cyclic_sdo.cancel_all()
             return action
 
+        if runtime.pdo_session_active and runtime.cyclic_sdo.jobs:
+            sdo_deadline = next_cycle_time
+            if dc_absolute_shift and runtime.cyclic_sdo.mailbox is not None:
+                sdo_deadline, _ = dc_cycle_scheduler.absolute_cycle_deadline(runtime)
+            runtime.cyclic_sdo.advance(
+                next_pdo=sdo_deadline,
+                spin_wait_time=spin_wait_time,
+                allow_io=runtime.pdo_tx_cycle > runtime.sdo_pause_through_cycle,
+            )
         last_status_log_time = log_status_if_due(
             runtime,
             state,

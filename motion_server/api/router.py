@@ -75,7 +75,9 @@ def route_message(message, runtime, state, client):
     )
     if isinstance(response, DeferredResponse):
         if response.poll is not None:
-            client.setdefault("pending_responses", []).append((dict(message), response, runtime))
+            client.setdefault("pending_responses", []).append(
+                (dict(message), response, runtime, runtime.pdo_session_generation),
+            )
         return response
     send_client_message(client, response)
     return response

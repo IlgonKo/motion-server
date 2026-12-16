@@ -46,6 +46,7 @@ def mark_bus_disconnected(state, exception):
     from motion_server.handlers.command.jog import cancel_all_jog_transitions
     cancel_all_jog_transitions(runtime, state, "bus_disconnected")
     cancel_motion_operations(runtime, state, range(len(runtime.slaves)), "bus_disconnected")
+    _cancel_pending_homing(state)
     try:
         runtime.close()
     except Exception:
@@ -62,13 +63,13 @@ def _cancel_pending_homing(state):
     # Both recovery paths reuse the runtime. A pending request must not start
     # motion after the bus has been rebuilt.
     homing = state.get("homing", {})
-    if homing.get("_start_pending"):
+    if homing.get("active"):
         for axis, mode in homing.get("original_motion_modes", {}).items():
             if state["motion_modes"][axis] == "homing":
                 state["motion_modes"][axis] = mode
         update_motion_mode_summary(state)
         homing.update(active=False, state="stopped",
-                      message="Homing start cancelled by bus recovery.")
+                      message="Homing cancelled by bus recovery.")
         homing.pop("_start_pending", None)
 
 
@@ -264,7 +265,6 @@ def _restore_process_image(
         profile = axis_device_profile(runtime, axis_index)
         mode_code = profile.mode_code(mode_name)
         runtime.slaves[axis_index].rxpdo.mode_of_operation = mode_code
-        profile.configure_mode_code(runtime, axis_index, mode_code)
     try:
         # SDO refresh must finish in PRE-OP. Performing these blocking reads
         # after OP would pause cyclic PDO long enough to trip slave watchdogs.

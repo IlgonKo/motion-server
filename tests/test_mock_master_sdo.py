@@ -183,9 +183,12 @@ class MockMasterSdoTest(unittest.TestCase):
         master.sdo.write_uint16(0, 0x2005, 0x03, 1)
         master.sdo.write_uint8(0, 0x2005, 0x01, 1)
 
-        self.assertEqual(master.sdo.read_uint8(0, 0x2005, 0x02), 0)
+        # TD-050: an unsuccessful save remains in Error until control is cleared.
+        self.assertEqual(master.sdo.read_uint8(0, 0x2005, 0x02), 3)
         self.assertEqual(master.sdo.read_uint16(0, 0x2005, 0x04), 1)
         self.assertEqual(master.sdo.read_uint16(0, 0x2005, 0x05), 0)
+        master.sdo.write_uint8(0, 0x2005, 0x01, 0)
+        self.assertEqual(master.sdo.read_uint8(0, 0x2005, 0x02), 0)
 
     def test_virtual_od_reports_missing_sdo_object(self):
         master, _endpoint = create_virtual_axis_master()

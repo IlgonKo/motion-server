@@ -449,6 +449,11 @@ Examples:
 {"cmd": "system/axis/mode", "axis": 0, "mode": "pp"}
 ```
 
+Enable과 Disable은 지령을 PDO로 송신한 뒤 새 유효 Statusword에서 대상 축의
+Servo On 또는 Servo Off가 확인되면 Success를 반환한다. 다축 요청에서 일부 축만
+확인되면 `PARTIAL_FAILURE`로 대상을 구분한다. Disable의 Success는 Servo Off를 확인하며,
+정지 여부는 별도의 공통 정지 판정을 따른다.
+
 PP 위치 이동, Homing 시작 및 모드 변경은 유효한 PDO의 실제 속도·위치로 대상 축의
 정지가 확인되고 진행 중인 지령이 없을 때 접수한다. PP의 접수 보호는 목표 도달과 정지가
 확인되면 해제한다.
@@ -474,8 +479,8 @@ Mode display(0x6061)=6을 확인한 뒤 Halt=0/Start=0 주기를 전달하고 �
 
 모드 확인은 최대 2초 동안 비동기로 대기한다. 이때 Homing 상태는 `starting`이며
 PDO·Feedback·Heartbeat 및 다른 TCP 요청 처리는 계속된다. Start 전송 후 `running`으로
-전환하고 원래 request_id의 Success를 반환한다. 실제 완료는 Homing 상태와
-Referenced feedback으로 별도 확인한다. 확인 기한 내 전환되지 않으면 `TIMEOUT`으로
+전환하고 원래 request_id의 Success를 반환한다. Homing 완료는 Referenced와
+이전 운전 모드의 새 Mode Display가 확인된 뒤 Homing 상태에 표시한다. 확인 기한 내 전환되지 않으면 `TIMEOUT`으로
 실패하며 Start=0/Halt=1을 유지하고 원래 요청 모드로 복원한다. 이전 운전을 자동 재개하지 않는다.
 
 준비/실행 중 Home 재요청은 `OPERATION_CONFLICT`로 거부한다. 서버가 하나의 Homing
@@ -624,11 +629,11 @@ CMMT 저장은 비동기 완료 응답이다. 장치 메서드가 성공적으�
 timeout/연결 종료 시 이미 시작한 장치 저장을 취소하거나 자동 재시도하지 않는다.
 실제 저장 여부가 불명확한 실패를 무조건 재저장하는 것으로 처리하지 않는다.
 
-`system/axis/restart`는 대상 장치 재발견, process image 재구성 및 parameter refresh가 완료된
-뒤에 응답한다. 시작 전에 모든 Axis를 현재 위치에 hold하고 disable하며 진행 중에는 전체 Bus
-motion이 제한된다. 완료 후에도 이전 motion을 재개하거나 Axis를 자동 enable하지 않는다.
-별도 recovery worker를 사용하지 않으므로 이 요청이 끝날 때까지 같은 서버의 다른 API 응답도
-일시 정지한다. 기존 TCP 연결과 command authority는 유지된다.
+`system/axis/restart`는 같은 Bus의 전축에서 Servo Off와 공통 정지가 모두 확인됐을 때
+접수한다. 조건을 충족하지 않으면 Fail을 반환한다. 장치 재발견, process image 재구성 및
+parameter refresh 이후에 응답하며, 기존 TD-047 축 준비 전이를 적용한다.
+동기 Bus 복구 중 TCP 연결이 끊길 수 있다. 재연결한 뒤 server/bus status에서
+복구 결과를 확인하고 필요한 제어권과 Enable을 명시적으로 요청한다.
 `system/axis/manualCW`는 Advanced mode에서만 사용하는 수동 Control Word 명령이다.
 
 ## Axes Commands

@@ -18,7 +18,6 @@ SOURCE_ROOTS = (
 # one of the documented boundary/translation/best-effort purposes.
 APPROVED_BROAD_CATCHES = {
     # TD-051: cancel partial Homing preparation without replacing its cause.
-    "motion_server/handlers/command/homing.py::start_homing",
     "motion_server/handlers/command/homing.py::poll_start",
     # TD-042: complete cleanup of all owned resources, then fail the session.
     "motion_server/server.py::close_server_session",
@@ -31,7 +30,7 @@ APPROVED_BROAD_CATCHES = {
     # RF-017: translate asynchronous device-save failure into device method state.
     "device/virtual_servo_drive/servo_model.py::_apply_od_commands",
     # TD-050: release the pending reservation and retain the primary save result.
-    "device/cmmt/parameter_save.py::poll",
+    "device/cmmt/parameter_save.py::poll_steps",
     # RF-017: best-effort pending-command cleanup on client/session loss.
     "motion_server/app/client_transport.py::close_client",
     "motion_server/app/client_transport.py::operation",
@@ -73,6 +72,11 @@ APPROVED_BROAD_CATCHES = {
     "ethercat/pysoem_master.py::send_processdata",
     "ethercat/pysoem_master.py::transport_available",
     "ethercat/pysoem_master.py::_with_sdo_communication_retry",
+    # TD-056: transfer failed mailbox steps into the originating request.
+    "ethercat/sdo_steps.py::run_sdo_steps",
+    "motion_server/app/cyclic_sdo.py::advance",
+    "motion_server/app/cyclic_sdo.py::_call",
+    "motion_server/handlers/command/axis_state.py::complete_restart",
     "motion_server/api/router.py::request_response",
     "motion_server/application.py::from_source",
     "motion_server/app/startup.py::clear_axis_restart_commands",
@@ -91,17 +95,19 @@ APPROVED_BROAD_CATCHES = {
     "motion_server/app/recovery.py::_restore_process_image",
     "motion_server/device_manager/axis_diagnostics.py::diagnostics_summary",
     "motion_server/handlers/command/axis_settings.py::set_mode",
-    "motion_server/handlers/command/axis_settings.py::set_motion_limits",
-    "motion_server/handlers/command/axis_settings.py::set_profile",
-    "motion_server/handlers/command/axis_settings.py::set_software_position_limits",
+    "motion_server/handlers/command/axis_settings.py::set_motion_limits_steps",
+    "motion_server/handlers/command/axis_settings.py::set_profile_steps",
+    "motion_server/handlers/command/axis_settings.py::set_software_position_limits_steps",
     "motion_server/handlers/command/axis_state.py::disable",
     "motion_server/handlers/command/axis_state.py::enable",
-    "motion_server/handlers/command/axis_state.py::fault_reset_axes",
     "motion_server/handlers/command/axis_state.py::restart_axis",
     "motion_server/handlers/command/axis_state.py::stop_axes",
-    "motion_server/handlers/command/jog.py::start_jog",
-    "motion_server/handlers/command/jog.py::stop_jog",
-    "motion_server/handlers/command/motion.py::command_position_axes",
+    # Pending motion transitions cancel their own state and rethrow.
+    "motion_server/handlers/command/jog.py::poll",
+    "motion_server/control/drive_mode_transition.py::start",
+    "motion_server/control/drive_mode_transition.py::poll",
+    "motion_server/control/pp_handshake.py::poll",
+    "motion_server/app/runtime.py::receive_processdata",
     "motion_server/handlers/command/motion.py::move_absolute",
     "motion_server/handlers/command/motion.py::move_relative",
     "motion_server/handlers/command/motion.py::move_velocity",

@@ -172,7 +172,7 @@ def send_feedback_if_due(client, runtime, state, feedback_period):
 
 def close_client(client, runtime, state, *, reason=None):
     reason = reason or client.get("close_reason", "server_shutdown")
-    for _, deferred, _ in client.pop("pending_responses", []):
+    for _, deferred, _, _ in client.pop("pending_responses", []):
         try:
             deferred.cancel()
         except Exception:
@@ -215,9 +215,12 @@ def process_pending_responses(client, runtime):
     from motion_server.api.deferred import DeferredResponse
     from motion_server.failure import CommunicationException
     for item in list(client.get("pending_responses", [])):
-        message, deferred, owner_runtime = item
+        message, deferred, owner_runtime, generation = item
         def operation():
-            if runtime is not owner_runtime or not runtime.transport_available():
+            if runtime is not owner_runtime or (
+                not deferred.completes_bus_recovery
+                and (not runtime.pdo_session_active or runtime.pdo_session_generation != generation)
+            ):
                 try:
                     deferred.cancel()
                 except Exception:

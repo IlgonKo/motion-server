@@ -66,9 +66,6 @@ def initial_server_state(
         "initialization_status": server_session.initialization_status,
         "axis_devices": axis_devices,
         "server_mode": server_config.mode.value,
-        "axis_restart_disable_settle_time": (
-            server_config.axis_restart_disable_settle_time
-        ),
         "bus_reconnect_timeout": server_config.bus_reconnect_timeout,
         "axis_restart_timeout": server_config.axis_restart_timeout,
         "backend_is_mock": bool(backend_is_mock),

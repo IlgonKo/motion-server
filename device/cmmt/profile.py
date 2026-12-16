@@ -1,3 +1,4 @@
+from ethercat.sdo_steps import run_sdo_steps, sdo_call
 from device.cmmt.error_catalog import load_cmmt_error_catalog
 from device.cmmt.esi_catalog import cmmt_catalog_by_profile_name
 from device.cmmt.pdo_codec import CiA402PdoCodec
@@ -580,7 +581,6 @@ class CMMTDeviceProfile:
         return " | ".join(parts)
 
     def configure_mode_code(self, master, axis_index, code):
-        master.sdo.write_int8(axis_index, self.MODE_OF_OPERATION_INDEX, 0, code)
         master.slaves[axis_index].rxpdo.mode_of_operation = code
 
     def write_csp_interpolation_mode(self, master, axis_index, value):
@@ -604,19 +604,34 @@ class CMMTDeviceProfile:
         profile_acceleration,
         profile_deceleration,
     ):
-        master.sdo.write_uint32(
+        return run_sdo_steps(self.write_profile_settings_steps(
+            master, axis_index, profile_velocity, profile_acceleration, profile_deceleration,
+        ))
+
+    def write_profile_settings_steps(
+        self,
+        master,
+        axis_index,
+        profile_velocity,
+        profile_acceleration,
+        profile_deceleration,
+    ):
+        yield sdo_call(
+            master.sdo.write_uint32,
             axis_index,
             self.PROFILE_VELOCITY_INDEX,
             0,
             max(0, int(profile_velocity)),
         )
-        master.sdo.write_uint32(
+        yield sdo_call(
+            master.sdo.write_uint32,
             axis_index,
             self.PROFILE_ACCELERATION_INDEX,
             0,
             max(0, int(profile_acceleration)),
         )
-        master.sdo.write_uint32(
+        yield sdo_call(
+            master.sdo.write_uint32,
             axis_index,
             self.PROFILE_DECELERATION_INDEX,
             0,
@@ -641,25 +656,42 @@ class CMMTDeviceProfile:
         max_acceleration,
         max_deceleration,
     ):
-        master.sdo.write_uint32(
+        return run_sdo_steps(self.write_motion_limits_steps(
+            master, axis_index, positive_velocity_limit, negative_velocity_limit, max_acceleration, max_deceleration,
+        ))
+
+    def write_motion_limits_steps(
+        self,
+        master,
+        axis_index,
+        positive_velocity_limit,
+        negative_velocity_limit,
+        max_acceleration,
+        max_deceleration,
+    ):
+        yield sdo_call(
+            master.sdo.write_uint32,
             axis_index,
             self.MAX_PROFILE_VELOCITY_INDEX,
             0,
             max(0, int(positive_velocity_limit)),
         )
-        master.sdo.write_float32(
+        yield sdo_call(
+            master.sdo.write_float32,
             axis_index,
             self.NEGATIVE_VELOCITY_LIMIT_INDEX,
             self.NEGATIVE_VELOCITY_LIMIT_SUBINDEX,
             float(negative_velocity_limit) / 1000.0,
         )
-        master.sdo.write_uint32(
+        yield sdo_call(
+            master.sdo.write_uint32,
             axis_index,
             self.MAX_ACCELERATION_INDEX,
             0,
             max(0, int(max_acceleration)),
         )
-        master.sdo.write_uint32(
+        yield sdo_call(
+            master.sdo.write_uint32,
             axis_index,
             self.MAX_DECELERATION_INDEX,
             0,
@@ -667,57 +699,44 @@ class CMMTDeviceProfile:
         )
 
     def read_profile_settings(self, master, axis_index):
-        return [
-            float(master.sdo.read_uint32(
-                axis_index,
-                self.PROFILE_VELOCITY_INDEX,
-                0,
-            )),
-            float(master.sdo.read_uint32(
-                axis_index,
-                self.PROFILE_ACCELERATION_INDEX,
-                0,
-            )),
-            float(master.sdo.read_uint32(
-                axis_index,
-                self.PROFILE_DECELERATION_INDEX,
-                0,
-            )),
-            float(master.sdo.read_uint32(
-                axis_index,
-                self.PP_JERK_INDEX,
-                self.PP_JERK_SUBINDEX,
-            )),
-        ]
+        return run_sdo_steps(self.read_profile_settings_steps(master, axis_index))
+
+    def read_profile_settings_steps(self, master, axis_index):
+        sdo = master.sdo
+        velocity = yield sdo_call(sdo.read_uint32, axis_index, self.PROFILE_VELOCITY_INDEX, 0, retryable=True)
+        acceleration = yield sdo_call(
+            sdo.read_uint32, axis_index, self.PROFILE_ACCELERATION_INDEX, 0, retryable=True,
+        )
+        deceleration = yield sdo_call(
+            sdo.read_uint32, axis_index, self.PROFILE_DECELERATION_INDEX, 0, retryable=True,
+        )
+        jerk = yield sdo_call(
+            sdo.read_uint32, axis_index, self.PP_JERK_INDEX, self.PP_JERK_SUBINDEX, retryable=True,
+        )
+        return [float(velocity), float(acceleration), float(deceleration), float(jerk)]
 
     def read_motion_limits(self, master, axis_index):
-        positive_velocity_limit = float(master.sdo.read_uint32(
-            axis_index,
-            self.MAX_PROFILE_VELOCITY_INDEX,
-            0,
-        ))
-        negative_velocity_limit = float(master.sdo.read_float32(
-            axis_index,
-            self.NEGATIVE_VELOCITY_LIMIT_INDEX,
-            self.NEGATIVE_VELOCITY_LIMIT_SUBINDEX,
-        )) * 1000.0
-        return [
-            positive_velocity_limit,
-            negative_velocity_limit,
-            float(master.sdo.read_uint32(
-                axis_index,
-                self.MAX_ACCELERATION_INDEX,
-                0,
-            )),
-            float(master.sdo.read_uint32(
-                axis_index,
-                self.MAX_DECELERATION_INDEX,
-                0,
-            )),
-        ]
+        return run_sdo_steps(self.read_motion_limits_steps(master, axis_index))
+
+    def read_motion_limits_steps(self, master, axis_index):
+        sdo = master.sdo
+        positive = yield sdo_call(
+            sdo.read_uint32, axis_index, self.MAX_PROFILE_VELOCITY_INDEX, 0, retryable=True,
+        )
+        negative = yield sdo_call(
+            sdo.read_float32, axis_index, self.NEGATIVE_VELOCITY_LIMIT_INDEX,
+            self.NEGATIVE_VELOCITY_LIMIT_SUBINDEX, retryable=True,
+        )
+        acceleration = yield sdo_call(sdo.read_uint32, axis_index, self.MAX_ACCELERATION_INDEX, 0, retryable=True)
+        deceleration = yield sdo_call(sdo.read_uint32, axis_index, self.MAX_DECELERATION_INDEX, 0, retryable=True)
+        return [float(positive), float(negative) * 1000.0, float(acceleration), float(deceleration)]
 
     def write_profile_jerk(self, master, axis_index, pp_jerk):
-        master.sdo.write_uint32(
+        return run_sdo_steps(self.write_profile_jerk_steps(master, axis_index, pp_jerk))
+
+    def write_profile_jerk_steps(self, master, axis_index, pp_jerk):
+        yield sdo_call(
+            master.sdo.write_uint32,
             axis_index,
             self.PP_JERK_INDEX,
             self.PP_JERK_SUBINDEX,
@@ -725,18 +744,13 @@ class CMMTDeviceProfile:
         )
 
     def read_software_position_limits(self, master, axis_index):
-        return [
-            master.sdo.read_int32(
-                axis_index,
-                self.SOFTWARE_POSITION_LIMIT_INDEX,
-                1,
-            ),
-            master.sdo.read_int32(
-                axis_index,
-                self.SOFTWARE_POSITION_LIMIT_INDEX,
-                2,
-            ),
-        ]
+        return run_sdo_steps(self.read_software_position_limits_steps(master, axis_index))
+
+    def read_software_position_limits_steps(self, master, axis_index):
+        read = master.sdo.read_int32
+        negative = yield sdo_call(read, axis_index, self.SOFTWARE_POSITION_LIMIT_INDEX, 1, retryable=True)
+        positive = yield sdo_call(read, axis_index, self.SOFTWARE_POSITION_LIMIT_INDEX, 2, retryable=True)
+        return [negative, positive]
 
     def write_software_position_limits(
         self,
@@ -745,13 +759,26 @@ class CMMTDeviceProfile:
         negative_limit,
         positive_limit,
     ):
-        master.sdo.write_int32(
+        return run_sdo_steps(self.write_software_position_limits_steps(
+            master, axis_index, negative_limit, positive_limit,
+        ))
+
+    def write_software_position_limits_steps(
+        self,
+        master,
+        axis_index,
+        negative_limit,
+        positive_limit,
+    ):
+        yield sdo_call(
+            master.sdo.write_int32,
             axis_index,
             self.SOFTWARE_POSITION_LIMIT_INDEX,
             1,
             negative_limit,
         )
-        master.sdo.write_int32(
+        yield sdo_call(
+            master.sdo.write_int32,
             axis_index,
             self.SOFTWARE_POSITION_LIMIT_INDEX,
             2,

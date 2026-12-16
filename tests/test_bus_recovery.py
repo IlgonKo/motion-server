@@ -41,6 +41,7 @@ class FakeRuntime:
         self.cycle_time = 0
         self.wkc = 1
         self._expected_wkc = 1
+        self.pdo_feedback_valid = False
         self.slaves = [
             SimpleNamespace(
                 rxpdo=SimpleNamespace(mode_of_operation=0, controlword=0),
@@ -56,6 +57,13 @@ class FakeRuntime:
         pass
 
     def receive_processdata(self):
+        self.pdo_feedback_valid = self.wkc > 0
+        self.pdo_feedback_commands = tuple(
+            (slave.rxpdo.mode_of_operation, slave.rxpdo.controlword)
+            for slave in self.slaves
+        )
+        for slave in self.slaves:
+            slave.txpdo.mode_of_operation_display = slave.rxpdo.mode_of_operation
         for slave in self.slaves:
             if slave.rxpdo.controlword == 6:
                 slave.txpdo.statusword = 0x21
@@ -305,7 +313,8 @@ class BusRecoveryTest(unittest.TestCase):
 
         self.assertEqual(result["axis"], 1)
         self.assertIs(session.runtime_state, ServerRuntimeState.NORMAL)
-        self.assertEqual(runtime.configured_modes, [(0, 1), (1, 8)])
+        self.assertEqual([slave.rxpdo.mode_of_operation for slave in runtime.slaves], [1, 8])
+        self.assertEqual(runtime.configured_modes, [])
         refresh.assert_called_once_with(
             runtime,
             RecoveryType.AXIS_RESTART,
@@ -354,87 +363,32 @@ class BusRecoveryTest(unittest.TestCase):
 
 
 class AxisRestartSafetyTest(unittest.TestCase):
-    def test_axis_restart_holds_and_disables_every_axis_before_bus_rebuild(self):
-        slaves = [
-            SimpleNamespace(
-                rxpdo=SimpleNamespace(controlword=0x000F),
-                txpdo=SimpleNamespace(statusword=0x0027),
-            )
-            for _ in range(2)
-        ]
-        runtime = SimpleNamespace(
-            slaves=slaves,
-            set_target_positions=Mock(),
-            sync_trajectory_to_actual_positions=Mock(),
-            set_controlword_all=Mock(
-                side_effect=lambda value: [
-                    setattr(slave.rxpdo, "controlword", value)
-                    for slave in slaves
-                ]
-            ),
-            logger=SimpleNamespace(status=Mock()),
-        )
-        state = {
-            "target_positions": [10.0, 20.0],
-            "trajectory": {"active": True, "axes": [0, 1]},
-            "homing": {"active": True, "axes": [0]},
-            "axis_restart_disable_settle_time": 0.0,
-        }
-        profile = SimpleNamespace(
-            name="restartable",
-            capabilities=frozenset({DeviceCapability.AXIS_RESTART}),
-            request_axis_restart=Mock(return_value={"command": 1}),
-        )
-
-        with (
-            patch(
-                "motion_server.handlers.command.axis_state.axis_device_profile",
-                return_value=profile,
-            ),
-            patch(
-                "motion_server.handlers.command.axis_state.finish_homing"
-            ) as finish_homing_mock,
-            patch(
-                "motion_server.handlers.command.axis_state."
-                "hold_axis_at_actual_position"
-            ) as hold_axis,
-            patch(
-                "motion_server.handlers.command.axis_state."
-                "wait_axis_not_operation_enabled",
-                return_value=True,
-            ) as wait_disabled,
-            patch(
-                "motion_server.handlers.command.axis_state."
-                "keep_pdo_alive_for_seconds"
-            ),
-            patch(
-                "motion_server.handlers.command.axis_state.restart_axis_runtime",
-                return_value={"axis": 1},
-            ),
-        ):
-            result = restart_axis(
-                {"cmd": "system/axis/restart", "axis": 1},
-                runtime,
-                state,
-                {},
-            )
-
-        finish_homing_mock.assert_called_once()
-        self.assertFalse(state["trajectory"]["active"])
-        self.assertEqual(
-            hold_axis.call_args_list,
-            [call(runtime, state, 0), call(runtime, state, 1)],
-        )
-        runtime.set_controlword_all.assert_called_once_with(0x0007)
-        self.assertEqual(
-            wait_disabled.call_args_list,
-            [call(runtime, 0), call(runtime, 1)],
-        )
-        self.assertEqual(
-            [slave.rxpdo.controlword for slave in slaves],
-            [0x0007, 0x0007],
-        )
-        self.assertEqual(result["axis"], 1)
+    def test_requires_every_axis_disabled_and_stopped_before_restart(self):
+        from motion_server.failure import InvalidStateException
+        runtime, _, state = recovery_state()
+        runtime.logger = SimpleNamespace(status=Mock())
+        runtime.pdo_feedback_valid = True
+        runtime.standstill = Mock()
+        profile = Mock()
+        profile.capabilities = frozenset({DeviceCapability.AXIS_RESTART})
+        profile.write_axis_restart_command.return_value = {"command": 1}
+        runtime.slaves[0].device_profile = profile
+        request = {"cmd": "system/axis/restart", "axis": 0}
+        with patch("motion_server.handlers.command.axis_state.restart_axis_runtime", return_value={}):
+            for controlword, status, stopped in ((15, 0x27, True), (7, 0x23, False)):
+                runtime.slaves[0].rxpdo.controlword = controlword
+                runtime.slaves[0].txpdo.statusword = status
+                runtime.standstill.confirmed.return_value = stopped
+                with self.assertRaises(InvalidStateException):
+                    restart_axis(request, runtime, state, {})
+                profile.write_axis_restart_command.assert_not_called()
+            runtime.standstill.confirmed.return_value = True
+            result = restart_axis(request, runtime, state, {})
+            self.assertEqual(result["axis"], 0)
+            self.assertEqual(profile.write_axis_restart_command.call_args_list, [
+                call(runtime, 0, 0), call(runtime, 0, 1),
+            ])
+            self.assertEqual(runtime.slaves[0].rxpdo.controlword, 7)
 
 
 if __name__ == "__main__":

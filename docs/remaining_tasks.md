@@ -1082,16 +1082,28 @@ Tech Debt 상태 값은 `open`, `in_progress`, `complete`를 사용한다.
   - 실제·가상 혼합 환경에서 저속 PP 재접수, 모드 변경 및 Jog 복원을 검증한다.
 - 상세: [TD-055 기술 명세](tasks/td/TD-055-axis-standstill-motion-state.md)
 
-### TD-056 축 Fault Reset 상태 기반 처리 및 Heartbeat 단절 방지
+### TD-056 운전 중 PDO 메인 루프의 동기 대기·통신 정리
 
-- 상태: `open`
+- 상태: `in_progress`
 - 우선순위: 높음
-- 관련 작업: DEC-028, TD-037, TD-046, TD-047, TD-051, TD-053, TD-055
-- 요약: 축 Fault Reset의 동기 PDO 교환을 상태 기반 처리로 전환해 Reset 중 TCP 서비스 지연과 연결 단절을 방지한다.
+- 진행: Windows 내장 Mock 6축 1차 TCP 검증 완료. PySOEM 및 실장비 검증이 남았다.
+- 관련 작업: DEC-028, DEC-050, DEC-056, DEC-057, TD-025, TD-037, TD-038, TD-046, TD-047, TD-051, TD-053, TD-055, TD-058
+- 요약: Fault Reset을 포함해 운전 중 PDO 메인 루프의 불필요한 동기 대기와 통신을 정리한다.
 - 완료 조건:
-  - 단축·다축 Reset 펄스와 준비 전이가 정상 PDO 주기로 진행되고 기존 Heartbeat 제한에서 TCP 연결과 제어권을 유지한다.
-  - Fault/Warning 확인, 단일 응답, timeout·취소 및 오래된 지령 차단을 검증한다.
-  - Mock·Soft ESC 회귀와 실장비 Warning 해제 및 연결 유지를 기록한다.
+  - Fault Reset·Homing·Enable·Disable의 상태 전이를 정상 PDO 주기로 진행한다.
+  - Enable·Disable은 새 Statusword에서 전이를 확인하고 다축 미확인은 부분 실패로 처리한다.
+    Disable의 Servo Off 확인과 공통 정지 판정을 분리한다.
+  - Axis Restart는 전축 Servo Off·정지 확인 시 접수하며 미충족 시 즉시 거부하고 별도 안정화 대기를 제거한다.
+  - Fault Reset 펄스·축 준비, 지속 Fault와 준비 timeout의 응답 차이, 축별 내부 ACK를 검증한다.
+  - 새 Mode Display 확인이 늦어도 Homing 한 번으로 시작·이전 모드 복원이 완료되는지 검증한다.
+  - 같은 축에서 제어권 상실 → Disable → Stop 순으로 정지 출력을 적용하고 취소된 전이의 재개를 막는다.
+  - AP/ISDU Busy 대기를 정상 PDO 주기 사이에 진행하고 같은 접근 객체의 요청을 직렬화한다.
+  - `axis/mode`와 기동·재연결의 모드 지령은 PDO로 보내고 새 TxPDO Mode Display를 확인한다.
+  - 축 설정 쓰기·Readback을 주기별로 나눠 TD-025의 캐시 갱신·부분 실패 계약을 유지한다.
+  - 정상 운전 중 Bus 전체 SDO 실행을 PDO 주기당 1건으로 제한하고 코드 한 곳에서 관리한다.
+  - 정상 운전 중 중복 `read_state()` 호출을 줄인다.
+  - 운전 중 개별 SDO의 지연을 측정한다. SDO 자체의 비동기 전송은 TD-058에서 다룬다.
+  - Windows 내장 Mock에서 기능을 먼저 확인하고 CPX·PySOEM·실장비의 통신 동작을 후속 시험으로 검증한다.
 - 상세: [TD-056 기술 명세](tasks/td/TD-056-axis-fault-reset-heartbeat.md)
 
 ### TD-057 명시적 PV 모드 전환과 속도 지령 분리
@@ -1106,3 +1118,18 @@ Tech Debt 상태 값은 `open`, `in_progress`, `complete`를 사용한다.
   - 확인된 PV에서 기존 연속 속도 갱신·송신 확인·정지 보호와 명시적 모드 변경 로그를 검증한다.
   - Axis Control Panel, API 문서·스키마 및 자동 시험을 새 계약과 맞춘다.
 - 상세: [TD-057 기술 명세](tasks/td/TD-057-explicit-pv-mode-selection.md)
+
+### TD-058 EtherCAT SDO 자체 비동기화
+
+- 상태: `open`
+- 우선순위: 높음
+- 관련 작업: TD-056
+- 요약: 같은 EtherCAT Master가 운전 중 SDO 송신과 메일박스 응답 확인을 여러 주기로 나눠 PDO와 TCP 처리를 유지한다.
+- 완료 조건:
+  - 같은 Master에서 PDO를 우선 처리하고 Bus당 SDO 동시 진행 1건, PDO 주기당 메일박스 송신 최대 1프레임을 검증한다.
+  - 다음 PDO 송신까지 남은 시간이 주기의 10%와 `spin_wait_time` 중 큰 값 이하이면 SDO 통신을 이월하고 기한 만료·취소 처리를 유지한다.
+  - 1·2·4바이트 OD부터 검증하고, 기존 API의 분할 읽기·쓰기와 SDO Abort·타임아웃·취소를 검증한다.
+  - 큐 대기 1초, 단일 SDO 500 ms, 분할 SDO 전체 1초, AP·IO-Link Busy 1초를 구분해 검증한다.
+  - 읽기 재시도는 최초 기한 내로 제한하고, 전달 여부가 불확실한 쓰기의 중복 전송과 늦은 응답의 오인 처리를 방지한다.
+  - Windows PySOEM의 송수신 기능을 확인하고, Linux에서 시나리오별 최소 10,000 PDO 주기를 측정해 주기 오차·WKC·연결 유지 기준을 검증한다.
+- 상세: [TD-058 기술 명세](tasks/td/TD-058-nonblocking-ethercat-sdo.md)

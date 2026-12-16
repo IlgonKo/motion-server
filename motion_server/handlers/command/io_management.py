@@ -1,5 +1,6 @@
 from device.capabilities import DeviceCapability
 from motion_server.api.decoder import public_command_name
+from motion_server.app.cyclic_sdo import sdo_call, submit_sdo
 from motion_server.diagnostic.models import DiagnosticSource, DiagnosticSourceType
 from motion_server.failure import (
     InvalidArgumentException,
@@ -38,14 +39,15 @@ PARAMETER_STORAGE_MODES = {
 
 def set_io_parameter_storage(message, runtime, state, client):
     mode = _required_parameter_storage_mode(message)
-    return _run_io_capability(
-        message,
-        runtime,
-        DeviceCapability.IO_PARAMETER_STORAGE,
-        "set_io_parameter_storage",
-        "I/O parameter storage mode set.",
-        mode,
-    )
+    def steps():
+        return (yield sdo_call(
+            _run_io_capability, message, runtime,
+            DeviceCapability.IO_PARAMETER_STORAGE,
+            "set_io_parameter_storage",
+            "I/O parameter storage mode set.", mode,
+        ))
+
+    return submit_sdo(runtime, steps(), owner=client.get("id") if client else None)
 
 
 def _run_io_capability(

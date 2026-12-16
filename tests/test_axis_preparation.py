@@ -29,13 +29,21 @@ class PreparationRuntime:
             machine.state = state
             self.slaves.append(SimpleNamespace(
                 rxpdo=SimpleNamespace(controlword=0x009F, mode_of_operation=1),
-                txpdo=SimpleNamespace(statusword=machine.get_statusword() | 0x8600),
+                txpdo=SimpleNamespace(statusword=machine.get_statusword() | 0x8600, mode_of_operation_display=1),
                 device_profile=FakeProfile(),
             ))
         self.sent = []
+        self.pdo_feedback_valid = False
+        self.pdo_feedback_commands = ()
         self.at_op = []
         self.stuck = set()
         self.inject_fault = None
+
+    @property
+    def pdo_command_boundary(self): return len(self.sent)
+
+    @property
+    def pdo_feedback_cycle(self): return len(self.sent)
 
     def expected_wkc(self): return 1
     def close(self): pass
@@ -47,12 +55,25 @@ class PreparationRuntime:
     def send_processdata(self):
         self.sent.append(tuple(s.rxpdo.controlword for s in self.slaves))
     def receive_processdata(self):
+        self.pdo_feedback_valid = self.wkc == self.expected_wkc()
+        self.pdo_feedback_commands = tuple((int(slave.rxpdo.mode_of_operation), int(slave.rxpdo.controlword)) for slave in self.slaves)
+        for slave in self.slaves:
+            slave.txpdo.mode_of_operation_display = slave.rxpdo.mode_of_operation
         for axis, (machine, slave) in enumerate(zip(self.machines, self.slaves)):
             if axis not in self.stuck:
                 machine.process(slave.rxpdo.controlword)
             if self.inject_fault == axis:
                 machine.state = CiA402State.FAULT
             slave.txpdo.statusword = machine.get_statusword() | 0x8600
+
+
+def finish_control(runtime, pending):
+    for _ in range(30):
+        exchange(runtime, cycles=1)
+        result = pending.poll()
+        if result is not None:
+            return result
+    raise AssertionError("Controlword transition did not complete")
 
 
 def recovery_session(runtime):
@@ -106,13 +127,14 @@ class AxisPreparationTest(unittest.TestCase):
         r = PreparationRuntime([CiA402State.FAULT])
         self.startup(r)
         self.assertEqual(r.machines[0].state, CiA402State.FAULT)
-        reset_faults(r, {}, [0])
+        pending = reset_faults(r, {"diagnostic_manager": r.diagnostic_manager}, [0])
+        self.assertEqual(finish_control(r, pending)["axes"], [0])
         self.assertEqual(r.machines[0].state, CiA402State.SWITCHED_ON)
         self.assertEqual(r.slaves[0].rxpdo.controlword, 7)
         self.assertTrue(any(packet[0] & 0x80 for packet in r.sent))
         with (patch("motion_server.handlers.command.axis_state.axes_status_message"),
               patch("motion_server.handlers.command.axis_state.status_data")):
-            enable({"cmd": "system/axis/enable", "axis": 0}, r, {}, {"id": 1})
+            finish_control(r, enable({"cmd": "system/axis/enable", "axis": 0}, r, {}, {"id": 1}))
         self.assertEqual(r.machines[0].state, CiA402State.OPERATION_ENABLED)
 
     def test_fault_during_preparation_does_not_block_other_axis(self):
@@ -130,7 +152,7 @@ class AxisPreparationTest(unittest.TestCase):
             ready = prepare_axes(r, timeout_s=.005)
         self.assertEqual(ready, (1,))
         self.assertEqual([s.rxpdo.controlword for s in r.slaves], [0, 7])
-        self.assertEqual(r.sent[1][1], 7)
+        self.assertIn(7, [packet[1] for packet in r.sent[:4]])
         self.assert_no_enable_or_reset(r)
 
     def test_expired_budget_is_axis_incomplete_not_transport_failure(self):

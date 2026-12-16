@@ -37,9 +37,7 @@ MOTION_SERVER_MOTION_MODE=pp
 MOTION_SERVER_FEEDBACK_PERIOD=0.01
 MOTION_SERVER_COMMAND_LOGS=1
 PYSOEM_DC_ENABLED=0
-# Functional sequence tests, not an 8ms real-time scheduling benchmark.
-# Homing uses several synchronous cycles; leave room within the unchanged
-# 200ms heartbeat budget on shared CI machines.
+# Use a short PDO interval for functional sequence tests.
 PYSOEM_CYCLE_TIME=0.002
 """
         (self.folder / ".env").write_text(config, encoding="utf-8")
@@ -48,6 +46,7 @@ PYSOEM_CYCLE_TIME=0.002
         env = {k: v for k, v in os.environ.items() if not k.startswith(
             ("MOTION_SERVER_", "PYSOEM_", "MOCK_", "AXIS_"))}
         env["PYTHONPATH"] = "" if package else str(ROOT)
+        env["PYTHONIOENCODING"] = "utf-8"
         code = ("from pathlib import Path; from configuration import ConfigurationSource; "
                 "from motion_server.application import MotionServerApplication; "
                 "import sys; MotionServerApplication.from_source("
@@ -88,12 +87,16 @@ MotionServerApplication.from_source(ConfigurationSource(project_root=Path(sys.ar
             for axis in range(3):
                 success(self.client.request({"cmd": "system/axis/enable", "axis": axis}))
             self.wait_for(lambda f: all(s & 0x006f == 0x27 for s in f["statuswords"]))
+            # Servo On and the 100 ms standstill observation are separate.
+            stable_from = time.monotonic()
+            self.wait_for(lambda f: time.monotonic() - stable_from >= .13
+                          and all(abs(v) < 1e-9 for v in f["actual_velocities"]))
             for axis in range(3):
                 self.preparation_step = f"home axis {axis}"
                 success(self.client.request({"cmd": "system/axis/home", "axis": axis}))
                 self.wait_for(lambda f, a=axis: bool(f["statuswords"][a] & 32768))
                 # Referenced becomes true before the server restores PP mode.
-                # Do not overlap the next home with that synchronous cleanup.
+                # Wait for PP restoration before issuing the next home.
                 deadline = time.monotonic() + 5
                 while True:
                     status = success(self.client.request({"cmd": "system/axis/status", "axis": axis}))

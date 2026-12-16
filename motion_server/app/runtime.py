@@ -18,6 +18,10 @@ class AxisRuntime:
         expert_mode=False,
     ):
         self.parameter_store = None
+        self.cyclic_sdo = None
+        self.pdo_session_active = False
+        self.pdo_session_generation = 0
+        self.sdo_pause_through_cycle = -1
         # Internal evidence for non-blocking command transitions: prepared bytes
         # may predate a request when absolute-shift scheduling is enabled.
         self.pdo_tx_cycle = 0
@@ -125,8 +129,13 @@ class AxisRuntime:
 
     def enter_operational(self, timeout_s=None):
         self.device_manager.enter_operational(timeout_s=timeout_s)
+        self.pdo_session_active = True
 
     def close(self):
+        self.pdo_session_active = False
+        self.pdo_session_generation += 1
+        if self.cyclic_sdo is not None:
+            self.cyclic_sdo.cancel_all()
         self._invalidate_pdo_feedback()
         self._pdo_prepared = False
         self.device_manager.close()

@@ -1,12 +1,11 @@
-import time
-
 from motion_server.app.recovery import restart_axis_runtime
+from motion_server.app.cyclic_sdo import sdo_call, submit_sdo
 
 from device.capabilities import DeviceCapability
 
 from motion_server.handlers.command.homing import finish_homing
-from motion_server.control.motion_admission import cancel_motion_operations
-from motion_server.app.cycle import exchange
+from motion_server.control.axis_control_transition import await_axis_control
+from motion_server.control.motion_admission import cancel_motion_operations, require_motion_idle
 from motion_server.handlers.status import axes_status_message
 from motion_server.control.axis_operations import (
     axis_count,
@@ -20,15 +19,17 @@ from motion_server.api import (
     selected_axes,
 )
 from motion_server.api.encoder import status_data
+from motion_server.api.deferred import DeferredResponse
 from motion_server.app.state import inactive_trajectory_state
 from motion_server.device_manager.profile_access import axis_device_profile
 from motion_server.failure import (
     DeviceAccessException,
     MotionServerException,
     PartialFailure,
+    InvalidStateException,
+    OperationConflictException,
     collect_target_results,
 )
-from motion_server.diagnostic.models import DiagnosticSource, DiagnosticSourceType
 
 HALT_BIT = 1 << 8
 OPERATION_ENABLED_MASK = 0x006F
@@ -62,13 +63,14 @@ def stop_axis_motion(runtime, state, axis_index, *, disabling=False):
             jog_bits = (1 << 4) | (1 << 5) | (1 << 11) | (1 << 12)
             slave.rxpdo.controlword = int(slave.rxpdo.controlword) & ~jog_bits
 
-        if enabled and motion_mode in {"pp", "csp"}:
+        if enabled and int(slave.rxpdo.controlword) & 8 and motion_mode in {"pp", "csp"}:
             request_axis_halt(runtime, axis_index)
     except (OSError, AttributeError, IndexError, TypeError, ValueError) as exc:
         raise DeviceAccessException("axis_stop") from exc
 
 
 def stop_motion_axes(runtime, state, axes):
+    runtime.sdo_pause_through_cycle = runtime.pdo_command_boundary
     cancel_motion_operations(runtime, state, axes, "axis_stop", reserve_stop=True)
     result = collect_target_results(
         axes,
@@ -96,6 +98,7 @@ def disable_axis_motion(runtime, state, axis_index):
 
 
 def disable_motion_axes(runtime, state, axes):
+    runtime.sdo_pause_through_cycle = runtime.pdo_command_boundary
     cancel_motion_operations(runtime, state, axes, "axis_disabled", reserve_stop=True)
     result = collect_target_results(
         axes,
@@ -149,83 +152,23 @@ def stop_axes(message, runtime, state, client):
 
 
 def reset_faults(runtime, state, axis_indices=None):
-    runtime.logger.status(
-        "Received fault reset: pulsing fault reset bit, then switching on",
-    )
-    if axis_indices is None:
-        axis_indices = list(range(axis_count(runtime)))
-    original_controlwords = [
-        int(runtime.slaves[axis_index].rxpdo.controlword)
-        for axis_index in axis_indices
-    ]
-
-    for axis_index, controlword in zip(axis_indices, original_controlwords):
-        slave = runtime.slaves[axis_index]
-        slave.rxpdo.controlword = controlword & ~0x0080
-    exchange(runtime, cycles=2)
-
-    for axis_index, controlword in zip(axis_indices, original_controlwords):
-        slave = runtime.slaves[axis_index]
-        slave.rxpdo.controlword = controlword | 0x0080
-    exchange(runtime, cycles=2)
-
-    for axis_index, controlword in zip(axis_indices, original_controlwords):
-        slave = runtime.slaves[axis_index]
-        slave.rxpdo.controlword = controlword & ~0x0080
-    exchange(runtime, cycles=2)
-
-    for axis_index in axis_indices:
-        runtime.slaves[axis_index].rxpdo.controlword = 0x0006
-    exchange(runtime, cycles=5)
-
-    for axis_index in axis_indices:
-        runtime.slaves[axis_index].rxpdo.controlword = 0x0007
-    exchange(runtime, cycles=5)
-
-    runtime.logger.status(
-        "Fault reset complete. "
-        f"axes={axis_indices} "
-        f"statuswords={[f'0x{runtime.slaves[index].txpdo.statusword:04X}' for index in axis_indices]} "
-        f"controlwords={[f'0x{runtime.slaves[index].rxpdo.controlword:04X}' for index in axis_indices]}",
+    axes = list(range(axis_count(runtime))) if axis_indices is None else axis_indices
+    command = "axis_fault_reset"
+    if any(axis in state.get("_pending_motion", {}) for axis in axes):
+        raise OperationConflictException(command, "axis_transition_active")
+    return await_axis_control(
+        runtime, state, axes, command, "fault_reset",
+        lambda count: {
+            "axes": axes,
+            "fault_count": count,
+            "message": "Axis Fault Reset completed.",
+        },
     )
 
 
 def fault_reset_axes(message, runtime, state, client):
     command = public_command_name(message)
-    try:
-        axes = selected_axes(message, runtime, command)
-    except Exception as exc:
-        raise_operation_rejected(client, command, str(exc))
-        return
-    reset_faults(runtime, state, axes)
-    manager = state["diagnostic_manager"]
-    acknowledged = []
-    for axis_index in axes:
-        acknowledged.extend(
-            manager.acknowledge_faults(
-                source=DiagnosticSource(DiagnosticSourceType.AXIS, axis_index),
-            )
-        )
-    return {
-        "axes": axes,
-        "fault_count": len(acknowledged),
-        "message": "Axis Fault Reset completed.",
-    }
-
-
-def wait_axis_not_operation_enabled(runtime, axis_index, max_cycles=50):
-    for _ in range(max(1, int(max_cycles))):
-        exchange(runtime, cycles=1)
-        statusword = int(runtime.slaves[axis_index].txpdo.statusword)
-        if (statusword & OPERATION_ENABLED_MASK) != OPERATION_ENABLED_STATUS:
-            return True
-    return False
-
-
-def keep_pdo_alive_for_seconds(runtime, seconds):
-    deadline = time.monotonic() + max(0.0, float(seconds))
-    while time.monotonic() < deadline:
-        exchange(runtime, cycles=1)
+    return reset_faults(runtime, state, selected_axes(message, runtime, command))
 
 
 def restart_axis(message, runtime, state, client):
@@ -248,50 +191,36 @@ def restart_axis(message, runtime, state, client):
             f"Device profile {profile.name!r} does not support axis restart.",
         )
         return
+    def verify_ready():
+        require_motion_idle(runtime, state, list(range(axis_count(runtime))), command)
+        if any(
+            int(slave.txpdo.statusword) & OPERATION_ENABLED_MASK == OPERATION_ENABLED_STATUS
+            or int(slave.rxpdo.controlword) & 0x0008
+            for slave in runtime.slaves
+        ):
+            raise InvalidStateException(command, "axis_servo_off_unconfirmed")
+
+    verify_ready()
+    disabled_controlwords = [int(slave.rxpdo.controlword) for slave in runtime.slaves]
+    disabled_statuswords = [int(slave.txpdo.statusword) for slave in runtime.slaves]
+
+    def write_restart(value):
+        verify_ready()
+        return profile.write_axis_restart_command(runtime, axis_index, value)
+
+    def steps():
+        yield sdo_call(write_restart, 0, before_send=verify_ready)
+        result = yield sdo_call(write_restart, 1, before_send=verify_ready)
+        return complete_restart(runtime, state, axis_index, result, disabled_controlwords, disabled_statuswords)
+
+    result = submit_sdo(runtime, steps(), key="axis_restart", owner=client.get("id") if client else None)
+    if isinstance(result, DeferredResponse):
+        return DeferredResponse(result.poll, result.cancel, completes_bus_recovery=True)
+    return result
+
+
+def complete_restart(runtime, state, axis_index, result, disabled_controlwords, disabled_statuswords):
     try:
-        homing = state.get("homing", {})
-        if homing.get("active"):
-            finish_homing(
-                runtime,
-                state,
-                "stopped",
-                "All homing stopped by axis/restart recovery.",
-            )
-
-        trajectory = state.get("trajectory", {})
-        if trajectory.get("active"):
-            state["trajectory"] = inactive_trajectory_state("axis_restart")
-
-        for held_axis_index in range(axis_count(runtime)):
-            hold_axis_at_actual_position(runtime, state, held_axis_index)
-        runtime.set_target_positions(state["target_positions"])
-        runtime.sync_trajectory_to_actual_positions()
-        runtime.set_controlword_all(0x0007)
-        axes_not_disabled = [
-            disabled_axis_index
-            for disabled_axis_index in range(axis_count(runtime))
-            if not wait_axis_not_operation_enabled(
-                runtime,
-                disabled_axis_index,
-            )
-        ]
-        if axes_not_disabled:
-            raise RuntimeError(
-                "All Axes must leave Operation Enabled before restart. "
-                f"axes={axes_not_disabled}"
-            )
-        disable_settle_time = max(
-            0.0,
-            float(state.get("axis_restart_disable_settle_time", 1.0)),
-        )
-        keep_pdo_alive_for_seconds(runtime, disable_settle_time)
-        disabled_controlwords = [
-            int(slave.rxpdo.controlword) for slave in runtime.slaves
-        ]
-        disabled_statuswords = [
-            int(slave.txpdo.statusword) for slave in runtime.slaves
-        ]
-        result = profile.request_axis_restart(runtime, axis_index)
         recovery_result = restart_axis_runtime(runtime, state, axis_index)
         result["disabled_controlwords"] = [
             f"0x{value:04X}" for value in disabled_controlwords
@@ -299,7 +228,6 @@ def restart_axis(message, runtime, state, client):
         result["disabled_statuswords"] = [
             f"0x{value:04X}" for value in disabled_statuswords
         ]
-        result["disable_settle_time"] = disable_settle_time
         result["recovery"] = recovery_result
     except Exception as exc:
         raise DeviceAccessException("axis_restart") from exc
@@ -321,21 +249,12 @@ def enable(message, runtime, state, client):
     except Exception as exc:
         raise_operation_rejected(client, command, str(exc))
         return
-    try:
-        result = set_axes_controlword(runtime, axes, 0x000F)
-    except MotionServerException as exc:
-        raise_operation_rejected(client, command, str(exc))
-        return
-    if isinstance(result, PartialFailure):
-        raise_operation_rejected(client, command, "Axis command partially failed.")
-        return result
-    exchange(runtime, cycles=3)
-    runtime.logger.status(
-        "Received axis/enable: "
-        f"axes={axes} "
-        f"statuswords={[f'0x{runtime.slaves[index].txpdo.statusword:04X}' for index in axes]}",
+    if any(axis in state.get("_pending_motion", {}) for axis in axes):
+        raise OperationConflictException(command, "axis_transition_active")
+    return await_axis_control(
+        runtime, state, axes, command, "enable",
+        lambda _: status_data(axes_status_message(runtime, state, client["id"])),
     )
-    return status_data(axes_status_message(runtime, state, client["id"]))
 
 
 def disable(message, runtime, state, client):
@@ -370,15 +289,13 @@ def disable(message, runtime, state, client):
 
     if failure is not None:
         raise failure
-    exchange(runtime, cycles=3)
-    runtime.logger.status(
-        "Received axis/disable: "
-        f"axes={axes} "
-        f"statuswords={[f'0x{runtime.slaves[index].txpdo.statusword:04X}' for index in axes]}",
+    failures = result.failed if isinstance(result, PartialFailure) else ()
+    confirmed_axes = result.succeeded if isinstance(result, PartialFailure) else axes
+    return await_axis_control(
+        runtime, state, confirmed_axes, command, "disable",
+        lambda _: status_data(axes_status_message(runtime, state, client["id"])),
+        failures,
     )
-    if isinstance(result, PartialFailure):
-        return result
-    return status_data(axes_status_message(runtime, state, client["id"]))
 
 
 def set_axis_controlword(runtime, axis_index, controlword):

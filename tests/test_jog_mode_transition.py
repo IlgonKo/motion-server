@@ -42,6 +42,8 @@ class JogRuntime:
                     statusword=0x27, actual_position=0, actual_velocity=0),
             ))
         self.pdo_tx_cycle = self.pdo_feedback_cycle = 0
+        self.pdo_session_generation = 0
+        self.pdo_session_active = True
         self.standstill = StandstillFeedback(len(self.slaves))
         self.sent = []
         for _ in range(STANDSTILL_SAMPLES):
@@ -254,16 +256,19 @@ class JogModeTransitionTest(unittest.TestCase):
                 pdo = self.runtime.slaves[0].rxpdo
                 pdo.target_velocity = 123
                 pdo.velocity_offset = 45
-                with (
-                    patch("motion_server.handlers.command.axis_state.exchange"),
-                    patch("motion_server.handlers.command.axis_state.axes_status_message", return_value={}),
-                ):
-                    disable({"cmd": "system/axis/disable", "axis": 0},
-                            self.runtime, self.state, self.client)
+                with patch("motion_server.handlers.command.axis_state.axes_status_message", return_value={}):
+                    disabled = disable({"cmd": "system/axis/disable", "axis": 0},
+                                       self.runtime, self.state, self.client)
+                    self.runtime.slaves[0].txpdo.statusword = 0x0023
+                    self.runtime.frame()
+                    self.assertIsNotNone(disabled.poll())
                     self.assertEqual(pdo.controlword, 0x0007)
                     self.assertEqual((pdo.target_velocity, pdo.velocity_offset), (0, 0))
-                    enable({"cmd": "system/axis/enable", "axis": 0},
-                           self.runtime, self.state, self.client)
+                    enabled = enable({"cmd": "system/axis/enable", "axis": 0},
+                                     self.runtime, self.state, self.client)
+                    self.runtime.slaves[0].txpdo.statusword = 0x0027
+                    self.runtime.frame()
+                    self.assertIsNotNone(enabled.poll())
                 commands = self.runtime.commands()
                 if pending is not None:
                     with self.assertRaises(InvalidStateException):
@@ -545,11 +550,11 @@ class JogModeTransitionTest(unittest.TestCase):
         self.addCleanup(left.close); self.addCleanup(right.close)
         client = dict(id=1, conn=left, buffer="", output_buffer=bytearray(),
                       pending_responses=[({"cmd": "system/axis/jog_start",
-                                           "request_id": "start"}, pending, self.runtime)])
+                                           "request_id": "start"}, pending, self.runtime, 0)])
         right.sendall(b'{"cmd":"system/axis/jog_stop","axis":0}\n')
         def dispatch(message, runtime, state, client):
             stopped = stop_jog(message, runtime, state, client)
-            client["pending_responses"].append((dict(message, request_id="stop"), stopped, runtime))
+            client["pending_responses"].append((dict(message, request_id="stop"), stopped, runtime, 0))
         service_client(client, self.runtime, self.state, dispatch)
         response = json.loads(client["output_buffer"].splitlines()[0])
         self.assertEqual(response["result"], "fail")

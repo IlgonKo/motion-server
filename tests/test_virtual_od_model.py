@@ -437,7 +437,11 @@ class VirtualOdModelTest(unittest.TestCase):
             )
             raise RuntimeError("negative velocity write failed")
 
-        with patch.object(profile, "write_motion_limits", side_effect=partial_motion):
+        def stepped_motion(*args):
+            from ethercat.sdo_steps import sdo_call
+            yield sdo_call(partial_motion, *args)
+
+        with patch.object(profile, "write_motion_limits_steps", side_effect=stepped_motion):
             with self.assertRaisesRegex(RuntimeError, "negative velocity write failed"):
                 update_axis_motion_limits(runtime, state, 0, 123, -123, 456, 789)
 
@@ -450,8 +454,12 @@ class VirtualOdModelTest(unittest.TestCase):
             )
             raise RuntimeError("positive limit write failed")
 
+        def stepped_software(*args):
+            from ethercat.sdo_steps import sdo_call
+            yield sdo_call(partial_software, *args)
+
         with patch.object(
-            profile, "write_software_position_limits", side_effect=partial_software
+            profile, "write_software_position_limits_steps", side_effect=stepped_software
         ):
             with self.assertRaises(OperationException):
                 set_software_position_limits(

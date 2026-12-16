@@ -502,7 +502,6 @@ def configure_motion_mode_without_exchange(runtime, mode_name):
         profile = axis_device_profile(runtime, axis_index)
         code = profile.mode_code(mode_name)
         runtime.slaves[axis_index].rxpdo.mode_of_operation = code
-        profile.configure_mode_code(runtime, axis_index, code)
 
 
 def write_csp_interpolation_modes(runtime, csp_interpolation_modes):

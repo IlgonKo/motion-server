@@ -1,3 +1,4 @@
+from motion_server.app.cyclic_sdo import sdo_call, submit_sdo
 from motion_server.control.axis_units import (
     axis_motion_api_to_drive,
     axis_motion_drive_to_api,
@@ -37,6 +38,13 @@ PROFILE_ACCESS_ERRORS = (
 
 
 def set_motion_limits(message, runtime, state, client):
+    return submit_sdo(
+        runtime, set_motion_limits_steps(message, runtime, state, client),
+        key="axis_settings", owner=client.get("id") if client else None,
+    )
+
+
+def set_motion_limits_steps(message, runtime, state, client):
     command = public_command_name(message)
     try:
         axes = selected_axes(message, runtime, command)
@@ -111,7 +119,7 @@ def set_motion_limits(message, runtime, state, client):
                 ),
                 "deceleration",
             )
-            update_axis_motion_limits(
+            yield from update_axis_motion_limits_steps(
                 runtime,
                 state,
                 axis_index,
@@ -134,6 +142,18 @@ def update_axis_motion_limits(
     acceleration,
     deceleration,
 ):
+    return submit_sdo(runtime, update_axis_motion_limits_steps(runtime, state, axis_index, positive_velocity_limit, negative_velocity_limit, acceleration, deceleration))
+
+
+def update_axis_motion_limits_steps(
+    runtime,
+    state,
+    axis_index,
+    positive_velocity_limit,
+    negative_velocity_limit,
+    acceleration,
+    deceleration,
+):
     requested_limits = [
         positive_velocity_limit,
         negative_velocity_limit,
@@ -143,11 +163,11 @@ def update_axis_motion_limits(
     profile = axis_device_profile(runtime, axis_index)
     write_error = None
     try:
-        write_axis_motion_limits(runtime, axis_index, requested_limits)
+        yield from profile.write_motion_limits_steps(runtime, axis_index, *requested_limits)
     except PROFILE_ACCESS_ERRORS as exc:
         write_error = exc
     try:
-        readback = profile.read_motion_limits(runtime, axis_index)
+        readback = yield from profile.read_motion_limits_steps(runtime, axis_index)
     except PROFILE_ACCESS_ERRORS as readback_error:
         if write_error is not None:
             raise write_error from readback_error
@@ -167,18 +187,14 @@ def update_axis_motion_limits(
         raise write_error
 
 
-def write_axis_motion_limits(runtime, axis_index, axis_limits):
-    axis_device_profile(runtime, axis_index).write_motion_limits(
-        runtime,
-        axis_index,
-        axis_limits[0],
-        axis_limits[1],
-        axis_limits[2],
-        axis_limits[3],
+def set_profile(message, runtime, state, client):
+    return submit_sdo(
+        runtime, set_profile_steps(message, runtime, state, client),
+        key="axis_settings", owner=client.get("id") if client else None,
     )
 
 
-def set_profile(message, runtime, state, client):
+def set_profile_steps(message, runtime, state, client):
     command = public_command_name(message)
     try:
         axes = selected_axes(message, runtime, command)
@@ -245,7 +261,7 @@ def set_profile(message, runtime, state, client):
                         message.get("jerk"),
                     )
                 )
-            update_axis_profile_settings(
+            yield from update_axis_profile_settings_steps(
                 runtime,
                 state,
                 axis_index,
@@ -287,6 +303,18 @@ def update_axis_profile_settings(
     profile_deceleration,
     profile_jerk=None,
 ):
+    return submit_sdo(runtime, update_axis_profile_settings_steps(runtime, state, axis_index, profile_velocity, profile_acceleration, profile_deceleration, profile_jerk))
+
+
+def update_axis_profile_settings_steps(
+    runtime,
+    state,
+    axis_index,
+    profile_velocity,
+    profile_acceleration,
+    profile_deceleration,
+    profile_jerk=None,
+):
     current_jerk = runtime.axis_parameters.profile_settings[axis_index][3]
     is_pv_axis = state["motion_modes"][axis_index] == "pv"
     profile = axis_device_profile(runtime, axis_index)
@@ -296,13 +324,13 @@ def update_axis_profile_settings(
     )
     try:
         if is_pv_axis:
-            runtime.sdo.write_uint32(
+            yield sdo_call(runtime.sdo.write_uint32,
                 axis_index,
                 profile.PROFILE_ACCELERATION_INDEX,
                 0,
                 max(0, int(profile_acceleration)),
             )
-            runtime.sdo.write_uint32(
+            yield sdo_call(runtime.sdo.write_uint32,
                 axis_index,
                 profile.PROFILE_DECELERATION_INDEX,
                 0,
@@ -310,7 +338,7 @@ def update_axis_profile_settings(
             )
         else:
             if profile_velocity_pdo_mapped:
-                write_profile_settings_with_pdo_velocity(
+                yield from write_profile_settings_with_pdo_velocity(
                     runtime,
                     axis_index,
                     profile,
@@ -319,7 +347,7 @@ def update_axis_profile_settings(
                     profile_deceleration,
                 )
             else:
-                profile.write_profile_settings(
+                yield from profile.write_profile_settings_steps(
                     runtime,
                     axis_index,
                     profile_velocity,
@@ -327,12 +355,12 @@ def update_axis_profile_settings(
                     profile_deceleration,
                 )
         if profile_jerk is not None:
-            profile.write_profile_jerk(runtime, axis_index, profile_jerk)
+            yield from profile.write_profile_jerk_steps(runtime, axis_index, profile_jerk)
     except PROFILE_ACCESS_ERRORS as exc:
         write_error = exc
 
     try:
-        readback = profile.read_profile_settings(runtime, axis_index)
+        readback = yield from profile.read_profile_settings_steps(runtime, axis_index)
     except PROFILE_ACCESS_ERRORS as readback_error:
         if write_error is not None:
             raise write_error from readback_error
@@ -340,7 +368,7 @@ def update_axis_profile_settings(
 
     if profile_velocity_pdo_mapped:
         readback = list(readback)
-        readback[0] = profile_velocity
+        readback[0] = runtime.slaves[axis_index].rxpdo.profile_velocity
     runtime.axis_parameters.update_axis(axis_index, profile_settings=readback)
     if not is_pv_axis:
         synchronize_profile_velocity_command(runtime, axis_index, readback[0])
@@ -370,20 +398,20 @@ def write_profile_settings_with_pdo_velocity(
     profile_acceleration,
     profile_deceleration,
 ):
-    runtime.sdo.write_uint32(
+    yield sdo_call(runtime.sdo.write_uint32,
         axis_index,
         profile.PROFILE_VELOCITY_INDEX,
         0,
         max(0, int(profile_velocity)),
     )
     synchronize_profile_velocity_command(runtime, axis_index, profile_velocity)
-    runtime.sdo.write_uint32(
+    yield sdo_call(runtime.sdo.write_uint32,
         axis_index,
         profile.PROFILE_ACCELERATION_INDEX,
         0,
         max(0, int(profile_acceleration)),
     )
-    runtime.sdo.write_uint32(
+    yield sdo_call(runtime.sdo.write_uint32,
         axis_index,
         profile.PROFILE_DECELERATION_INDEX,
         0,
@@ -392,6 +420,13 @@ def write_profile_settings_with_pdo_velocity(
 
 
 def set_software_position_limits(message, runtime, state, client):
+    return submit_sdo(
+        runtime, set_software_position_limits_steps(message, runtime, state, client),
+        key="axis_settings", owner=client.get("id") if client else None,
+    )
+
+
+def set_software_position_limits_steps(message, runtime, state, client):
     command = public_command_name(message)
     try:
         axes = selected_axes(message, runtime, command)
@@ -444,7 +479,7 @@ def set_software_position_limits(message, runtime, state, client):
             profile = axis_device_profile(runtime, axis_index)
             write_error = None
             try:
-                profile.write_software_position_limits(
+                yield from profile.write_software_position_limits_steps(
                     runtime,
                     axis_index,
                     negative_limit,
@@ -453,7 +488,7 @@ def set_software_position_limits(message, runtime, state, client):
             except PROFILE_ACCESS_ERRORS as exc:
                 write_error = exc
             try:
-                readback_limits = profile.read_software_position_limits(
+                readback_limits = yield from profile.read_software_position_limits_steps(
                     runtime,
                     axis_index,
                 )

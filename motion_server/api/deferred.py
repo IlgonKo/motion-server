@@ -7,3 +7,4 @@ class DeferredResponse:
 
     poll: object = None
     cancel: object = None
+    completes_bus_recovery: bool = False

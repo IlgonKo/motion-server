@@ -2,6 +2,9 @@ import struct
 import time
 
 from motion_server.api.validator import parse_int
+from motion_server.app.cyclic_sdo import (
+    SdoDelay, finish_sdo_gateway, prepare_sdo_gateway, sdo_call, submit_sdo,
+)
 from motion_server.app.runtime_parameters import (
     READ_WRITE_ACCESS,
     RuntimeParameterAddress,
@@ -42,25 +45,38 @@ def read_ap_parameter(message, runtime, client):
 
 
 def write_ap_parameter(message, runtime, client):
-    return _write_ap_parameter(message, runtime)
+    return _write_ap_parameter(message, runtime, owner=client.get("id") if client else None)
 
 
-def _read_ap_parameter(message, runtime):
+def _read_ap_parameter(message, runtime, *, owner=None):
     request = parse_ap_parameter_request(message, require_value=False)
     slave_index = validate_ap_target(runtime, request)
-    write_ap_access_header(
+    return submit_sdo(
+        runtime, _read_ap_parameter_steps(message, runtime, request, slave_index),
+        key=(slave_index, AP_PARAMETER_ACCESS_INDEX), owner=owner,
+    )
+
+
+def _read_ap_parameter_steps(message, runtime, request, slave_index):
+    gateway = (slave_index, AP_PARAMETER_ACCESS_INDEX)
+    yield from prepare_sdo_gateway(
+        runtime, gateway, lambda: poll_ap_status(runtime, slave_index, request),
+        AP_STATUS_BUSY, lambda status: require_ap_success(status, request),
+    )
+    yield from write_ap_access_header(
         runtime, slave_index, request, direction=AP_DIRECTION_READ,
         write_length=False,
     )
-    status = poll_ap_status(runtime, slave_index, request)
+    status = yield from poll_ap_status(runtime, slave_index, request)
+    finish_sdo_gateway(runtime, gateway, status, AP_STATUS_BUSY)
     require_ap_success(status, request)
-    data_length = ap_sdo_step(
+    data_length = yield from ap_sdo_step(
         "read data length", request,
         runtime.ethercat_master.sdo.read_uint16,
         slave_index, AP_PARAMETER_ACCESS_INDEX, 6,
     )
     read_length = min(request["length"], max(0, int(data_length)), AP_MAX_DATA_BYTES)
-    payload = read_ap_data_payload(runtime, slave_index, request, read_length)
+    payload = yield from read_ap_data_payload(runtime, slave_index, request, read_length)
     value = decode_ap_payload(payload, request["data_type"])
     update_runtime_parameter_cache(
         runtime,
@@ -76,25 +92,38 @@ def _read_ap_parameter(message, runtime):
     )
 
 
-def _write_ap_parameter(message, runtime):
+def _write_ap_parameter(message, runtime, *, owner=None):
     request = parse_ap_parameter_request(message, require_value=True)
     slave_index = validate_ap_target(runtime, request)
+    return submit_sdo(
+        runtime, _write_ap_parameter_steps(message, runtime, request, slave_index),
+        key=(slave_index, AP_PARAMETER_ACCESS_INDEX), owner=owner,
+    )
+
+
+def _write_ap_parameter_steps(message, runtime, request, slave_index):
+    gateway = (slave_index, AP_PARAMETER_ACCESS_INDEX)
+    yield from prepare_sdo_gateway(
+        runtime, gateway, lambda: poll_ap_status(runtime, slave_index, request),
+        AP_STATUS_BUSY, lambda status: require_ap_success(status, request),
+    )
     payload = encode_ap_payload(message["value"], request["data_type"])
     if len(payload) > AP_MAX_DATA_BYTES:
         raise InvalidArgumentException("value", "exceeds the AP payload limit")
     request = dict(request)
     payload = ap_write_payload(message, request, payload)
     request["length"] = len(payload)
-    write_ap_access_header(
+    yield from write_ap_access_header(
         runtime, slave_index, request, direction=None, write_length=True,
     )
-    write_ap_data_payload(runtime, slave_index, request, payload)
-    ap_sdo_step(
+    yield from write_ap_data_payload(runtime, slave_index, request, payload)
+    yield from ap_sdo_step(
         "write direction", request,
         runtime.ethercat_master.sdo.write_uint8,
         slave_index, AP_PARAMETER_ACCESS_INDEX, 1, AP_DIRECTION_WRITE,
     )
-    status = poll_ap_status(runtime, slave_index, request)
+    status = yield from poll_ap_status(runtime, slave_index, request)
+    finish_sdo_gateway(runtime, gateway, status, AP_STATUS_BUSY)
     require_ap_success(status, request)
     update_runtime_parameter_cache(
         runtime,
@@ -119,7 +148,7 @@ def write_ap_access_header(
     write_length,
 ):
     sdo = runtime.ethercat_master.sdo
-    ap_sdo_step(
+    yield from ap_sdo_step(
         "write module address",
         request,
         sdo.write_uint16,
@@ -128,7 +157,7 @@ def write_ap_access_header(
         2,
         request["ap_access_module"],
     )
-    ap_sdo_step(
+    yield from ap_sdo_step(
         "write parameter id",
         request,
         sdo.write_uint32,
@@ -137,7 +166,7 @@ def write_ap_access_header(
         3,
         request["parameter_id"],
     )
-    ap_sdo_step(
+    yield from ap_sdo_step(
         "write parameter instance",
         request,
         sdo.write_uint16,
@@ -147,7 +176,7 @@ def write_ap_access_header(
         request["instance"],
     )
     if write_length:
-        ap_sdo_step(
+        yield from ap_sdo_step(
             "write data length",
             request,
             sdo.write_uint16,
@@ -157,7 +186,7 @@ def write_ap_access_header(
             request["length"],
         )
     if direction is not None:
-        ap_sdo_step(
+        yield from ap_sdo_step(
             "write direction",
             request,
             sdo.write_uint8,
@@ -186,7 +215,7 @@ def require_ap_success(status, request):
 def poll_ap_status(runtime, slave_index, request):
     deadline = time.monotonic() + AP_STATUS_POLL_TIMEOUT
     while True:
-        status = ap_sdo_step(
+        status = yield from ap_sdo_step(
             "read status",
             request,
             runtime.ethercat_master.sdo.read_uint16,
@@ -198,7 +227,7 @@ def poll_ap_status(runtime, slave_index, request):
             return status
         if time.monotonic() >= deadline:
             return status
-        time.sleep(AP_STATUS_POLL_PERIOD)
+        yield SdoDelay(AP_STATUS_POLL_PERIOD)
 
 
 def parse_ap_parameter_request(message, require_value):
@@ -304,7 +333,7 @@ def io_source_index(runtime, io_selector, slave_index=None):
 
 
 def ap_sdo_step(step, request, operation, *args, **kwargs):
-    return operation(*args, **kwargs)
+    return (yield sdo_call(operation, *args, retryable=step.startswith('read'), **kwargs))
 
 
 def ap_access_module_number(module):
@@ -312,7 +341,7 @@ def ap_access_module_number(module):
 
 
 def read_ap_data_payload(runtime, slave_index, request, read_length):
-    payload = ap_sdo_step(
+    payload = yield from ap_sdo_step(
         "read data",
         request,
         runtime.ethercat_master.read_sdo,
@@ -328,7 +357,7 @@ def write_ap_data_payload(runtime, slave_index, request, payload):
     data = bytes(payload)
     if len(data) < AP_MAX_DATA_BYTES:
         data += bytes(AP_MAX_DATA_BYTES - len(data))
-    ap_sdo_step(
+    yield from ap_sdo_step(
         "write data",
         request,
         runtime.ethercat_master.write_sdo,

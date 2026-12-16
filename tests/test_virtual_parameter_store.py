@@ -259,6 +259,7 @@ class VirtualParameterStoreTest(unittest.TestCase):
                 raise RuntimeError('test did not release writer')
             return original(store, *args)
         client = {'output_buffer': bytearray()}
+        session = SimpleNamespace(pdo_session_active=True, pdo_session_generation=0)
         with patch.object(ParameterStore, 'save', delayed):
             pending = servo.device_profile.save_parameters(master, 0)
             deadline = time.monotonic() + 2
@@ -269,12 +270,12 @@ class VirtualParameterStoreTest(unittest.TestCase):
             with self.assertRaises(OperationConflictException):
                 servo.device_profile.save_parameters(master, 0)
             message = {'cmd': 'system/axis/param_save', 'axis': 0, 'request_id': 'save-123'}
-            client['pending_responses'] = [(message, DeferredResponse(pending.poll, pending.cancel), master)]
+            client['pending_responses'] = [(message, DeferredResponse(pending.poll, pending.cancel), session, 0)]
             for _ in range(100):
                 master.prepare_processdata()
                 master.send_processdata()
                 master.receive_processdata()
-                process_pending_responses(client, master)
+                process_pending_responses(client, session)
             self.assertEqual(client['output_buffer'], b'')
             self.assertEqual(master.wkc, master.expected_wkc())
             release.set()
@@ -282,7 +283,7 @@ class VirtualParameterStoreTest(unittest.TestCase):
             servo.model_update()
             deadline = time.monotonic() + 2
             while client['pending_responses'] and time.monotonic() < deadline:
-                process_pending_responses(client, master)
+                process_pending_responses(client, session)
                 time.sleep(.005)
         response = json.loads(client['output_buffer'])
         self.assertEqual(response['request_id'], 'save-123')
@@ -309,13 +310,15 @@ class VirtualParameterStoreTest(unittest.TestCase):
                             for _ in range(4):
                                 self.assertIsNone(pending.poll())
                         self.assertEqual(servo.od.read_role("parameter_save_status"), 1)
+                    session = SimpleNamespace(pdo_session_active=True, pdo_session_generation=0)
                     client = {"output_buffer": bytearray(), "pending_responses": [
                         ({"cmd": "system/axis/param_save", "request_id": "before-reconnect"},
-                         DeferredResponse(pending.poll, pending.cancel), master)]}
+                         DeferredResponse(pending.poll, pending.cancel), session, 0)]}
                     master.close()
                     master.connect(target_state="preop")
                     master.enter_operational()
-                    process_pending_responses(client, master)
+                    session.pdo_session_generation += 1
+                    process_pending_responses(client, session)
                     response = json.loads(client["output_buffer"])
                     self.assertEqual(response["failure"]["code"], "COMMUNICATION_FAILED")
                     self.assertEqual(response["request_id"], "before-reconnect")
@@ -332,7 +335,7 @@ class VirtualParameterStoreTest(unittest.TestCase):
         pending = DeferredResponse(Mock(return_value={'saved': True}), Mock())
         owner = SimpleNamespace(transport_available=lambda: True)
         client = {'output_buffer': bytearray(), 'pending_responses': [
-            ({'cmd': 'system/axis/param_save', 'request_id': 'old'}, pending, owner)]}
+            ({'cmd': 'system/axis/param_save', 'request_id': 'old'}, pending, owner, 0)]}
         process_pending_responses(client, None)
         self.assertEqual(json.loads(client['output_buffer'])['result'], 'fail')
         pending.poll.assert_not_called()
@@ -346,6 +349,10 @@ class VirtualParameterStoreTest(unittest.TestCase):
         runtime = object.__new__(AxisRuntime)
         runtime.device_manager = Mock()
         runtime.parameter_store = worker
+        runtime.cyclic_sdo = None
+        runtime.pdo_session_generation = 0
+        runtime.pdo_tx_cycle = 0
+        runtime.standstill = Mock()
         runtime.close()
         with self.assertRaises(StoreError):
             StoreLock(self.path)

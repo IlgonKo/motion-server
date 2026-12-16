@@ -1,3 +1,4 @@
+from motion_server.app.cyclic_sdo import SdoDelay, sdo_call, submit_sdo
 from motion_server.device_manager.profile_access import axis_device_profile
 from motion_server.api.decoder import public_command_name
 from motion_server.api.validator import parse_int
@@ -102,7 +103,7 @@ def read_parameter(message, runtime, client):
 
 
 def write_parameter(message, runtime, client):
-    return _write_axis_parameter(message, runtime)
+    return _write_axis_parameter(message, runtime, client)
 
 
 def read_io_parameter(message, runtime, client):
@@ -115,7 +116,14 @@ def write_io_parameter(message, runtime, client):
 
 def _read_axis_parameter(message, runtime):
     axis, index, subindex, data_type, length = parse_sdo_request(message, runtime)
-    value = read_sdo_value(runtime.sdo, axis, index, subindex, data_type, length)
+    return submit_sdo(
+        runtime, _read_axis_parameter_steps(message, runtime, axis, index, subindex, data_type, length),
+        key=None,
+    )
+
+
+def _read_axis_parameter_steps(message, runtime, axis, index, subindex, data_type, length):
+    value = yield sdo_call(read_sdo_value, runtime.sdo, axis, index, subindex, data_type, length, retryable=True)
     update_runtime_parameter_cache(
         runtime,
         RuntimeParameterAddress(
@@ -130,11 +138,18 @@ def _read_axis_parameter(message, runtime):
     return data
 
 
-def _write_axis_parameter(message, runtime):
+def _write_axis_parameter(message, runtime, client=None):
     axis, index, subindex, data_type, _length = parse_sdo_request(message, runtime)
+    return submit_sdo(
+        runtime, _write_axis_parameter_steps(message, runtime, axis, index, subindex, data_type, _length),
+        key=None, owner=client.get("id") if client else None,
+    )
+
+
+def _write_axis_parameter_steps(message, runtime, axis, index, subindex, data_type, _length):
     value = required_sdo_write_value(message)
-    written = write_sdo_value(
-        runtime.sdo, axis, index, subindex, data_type, value,
+    written = yield sdo_call(
+        write_sdo_value, runtime.sdo, axis, index, subindex, data_type, value,
     )
     update_runtime_parameter_cache(
         runtime,
@@ -153,8 +168,15 @@ def _read_io_parameter(message, runtime):
     io_selector, index, subindex, data_type, length = parse_io_sdo_request(message)
     slave_index = validate_io_selector(runtime, io_selector)
     validate_io_parameter_access(index, subindex, runtime)
-    value = read_sdo_value(
-        runtime.sdo.io, io_selector, index, subindex, data_type, length,
+    return submit_sdo(
+        runtime, _read_io_parameter_steps(message, runtime, io_selector, slave_index, index, subindex, data_type, length),
+        key=(slave_index, index),
+    )
+
+
+def _read_io_parameter_steps(message, runtime, io_selector, slave_index, index, subindex, data_type, length):
+    value = yield sdo_call(
+        read_sdo_value, runtime.sdo.io, io_selector, index, subindex, data_type, length, retryable=True,
     )
     update_runtime_parameter_cache(
         runtime,
@@ -180,12 +202,19 @@ def _write_io_parameter(message, runtime, client=None):
     io_selector, index, subindex, data_type, _length = parse_io_sdo_request(message)
     slave_index = validate_io_selector(runtime, io_selector)
     validate_io_parameter_access(index, subindex, runtime)
+    return submit_sdo(
+        runtime, _write_io_parameter_steps(message, runtime, io_selector, slave_index, index, subindex, data_type, _length, client),
+        key=(slave_index, index), owner=client.get("id") if client else None,
+    )
+
+
+def _write_io_parameter_steps(message, runtime, io_selector, slave_index, index, subindex, data_type, _length, client):
     value = required_sdo_write_value(message)
     log_expert_raw_sdo_write(
         runtime, client, io_selector, index, subindex, data_type, value,
     )
-    written = write_sdo_value(
-        runtime.sdo.io, io_selector, index, subindex, data_type, value,
+    written = yield sdo_call(
+        write_sdo_value, runtime.sdo.io, io_selector, index, subindex, data_type, value,
     )
     update_runtime_parameter_cache(
         runtime,
@@ -388,12 +417,28 @@ def save_parameters(message, runtime, client):
     response_type = public_command_name(message)
     axis_index = selected_single_axis(message, runtime, response_type)
     profile = axis_device_profile(runtime, axis_index)
-    result = profile.save_parameters(runtime, axis_index)
     from device.parameter_save import PendingParameterSave
     from motion_server.api.deferred import DeferredResponse
-    if isinstance(result, PendingParameterSave):
-        def poll():
-            completed = result.poll()
-            return None if completed is None else {"axis": axis_index, "result": completed}
-        return DeferredResponse(poll, result.cancel)
-    return {"axis": axis_index, "result": result}
+    if getattr(runtime, "cyclic_sdo", None) is None:
+        result = profile.save_parameters(runtime, axis_index)
+        if isinstance(result, PendingParameterSave):
+            def poll():
+                completed = result.poll()
+                return None if completed is None else {"axis": axis_index, "result": completed}
+            return DeferredResponse(poll, result.cancel)
+        return {"axis": axis_index, "result": result}
+
+    def steps():
+        result = yield sdo_call(profile.save_parameters, runtime, axis_index)
+        if not isinstance(result, PendingParameterSave):
+            return {"axis": axis_index, "result": result}
+        try:
+            while True:
+                completed = yield from result.poll_steps()
+                if completed is not None:
+                    return {"axis": axis_index, "result": completed}
+                yield SdoDelay(0.02)
+        finally:
+            result.cancel()
+
+    return submit_sdo(runtime, steps(), owner=client.get("id") if client else None)

@@ -3,6 +3,9 @@ import time
 
 from device.cpx_ap_i_ec.isdu_gateway import isdu_access_object_index
 from motion_server.api.validator import parse_int
+from motion_server.app.cyclic_sdo import (
+    SdoDelay, finish_sdo_gateway, prepare_sdo_gateway, sdo_call, submit_sdo,
+)
 from motion_server.app.runtime_parameters import (
     READ_WRITE_ACCESS,
     RuntimeParameterAddress,
@@ -43,27 +46,40 @@ def read_iol_parameter(message, runtime, client):
 
 
 def write_iol_parameter(message, runtime, client):
-    return _write_iol_parameter(message, runtime)
+    return _write_iol_parameter(message, runtime, owner=client.get("id") if client else None)
 
 
-def _read_iol_parameter(message, runtime):
+def _read_iol_parameter(message, runtime, *, owner=None):
     request = parse_isdu_request(message, require_value=False)
     validate_isdu_request_against_iodd(runtime, request, access="read")
     request = resolve_isdu_access_object(runtime, request)
     slave_index = validate_isdu_target(runtime, request)
-    write_isdu_header(
+    return submit_sdo(
+        runtime, _read_iol_parameter_steps(message, runtime, request, slave_index),
+        key=(slave_index, request["object_index"]), owner=owner,
+    )
+
+
+def _read_iol_parameter_steps(message, runtime, request, slave_index):
+    gateway = (slave_index, request["object_index"])
+    yield from prepare_sdo_gateway(
+        runtime, gateway, lambda: poll_isdu_status(runtime, slave_index, request),
+        ISDU_STATUS_BUSY, lambda status: require_isdu_success(status, request),
+    )
+    yield from write_isdu_header(
         runtime, slave_index, request, direction=ISDU_DIRECTION_READ,
         write_length=False,
     )
-    status = poll_isdu_status(runtime, slave_index, request)
+    status = yield from poll_isdu_status(runtime, slave_index, request)
+    finish_sdo_gateway(runtime, gateway, status, ISDU_STATUS_BUSY)
     require_isdu_success(status, request)
-    data_length = isdu_sdo_step(
+    data_length = yield from isdu_sdo_step(
         "read data length", request,
         runtime.ethercat_master.sdo.read_uint8,
         slave_index, request["object_index"], 6,
     )
     read_length = min(request["length"], max(0, int(data_length)), ISDU_MAX_DATA_BYTES)
-    payload = read_isdu_data_payload(runtime, slave_index, request, read_length)
+    payload = yield from read_isdu_data_payload(runtime, slave_index, request, read_length)
     value = decode_isdu_payload(payload, request["data_type"])
     update_runtime_parameter_cache(
         runtime,
@@ -79,25 +95,38 @@ def _read_iol_parameter(message, runtime):
     )
 
 
-def _write_iol_parameter(message, runtime):
+def _write_iol_parameter(message, runtime, *, owner=None):
     request = parse_isdu_request(message, require_value=True)
     validate_isdu_request_against_iodd(runtime, request, access="write")
     request = resolve_isdu_access_object(runtime, request)
     slave_index = validate_isdu_target(runtime, request)
+    return submit_sdo(
+        runtime, _write_iol_parameter_steps(message, runtime, request, slave_index),
+        key=(slave_index, request["object_index"]), owner=owner,
+    )
+
+
+def _write_iol_parameter_steps(message, runtime, request, slave_index):
+    gateway = (slave_index, request["object_index"])
+    yield from prepare_sdo_gateway(
+        runtime, gateway, lambda: poll_isdu_status(runtime, slave_index, request),
+        ISDU_STATUS_BUSY, lambda status: require_isdu_success(status, request),
+    )
     payload = encode_isdu_payload(message["value"], request["data_type"])
     if len(payload) > ISDU_MAX_DATA_BYTES:
         raise InvalidArgumentException("value", "exceeds the ISDU payload limit")
     request = dict(request)
     payload = isdu_write_payload(message, request, payload)
     request["length"] = len(payload)
-    write_isdu_header(runtime, slave_index, request, direction=None, write_length=True)
-    write_isdu_data_payload(runtime, slave_index, request, payload)
-    isdu_sdo_step(
+    yield from write_isdu_header(runtime, slave_index, request, direction=None, write_length=True)
+    yield from write_isdu_data_payload(runtime, slave_index, request, payload)
+    yield from isdu_sdo_step(
         "write direction", request,
         runtime.ethercat_master.sdo.write_uint8,
         slave_index, request["object_index"], 1, ISDU_DIRECTION_WRITE,
     )
-    status = poll_isdu_status(runtime, slave_index, request)
+    status = yield from poll_isdu_status(runtime, slave_index, request)
+    finish_sdo_gateway(runtime, gateway, status, ISDU_STATUS_BUSY)
     require_isdu_success(status, request)
     update_runtime_parameter_cache(
         runtime,
@@ -123,7 +152,7 @@ def write_isdu_header(
 ):
     sdo = runtime.ethercat_master.sdo
     object_index = request["object_index"]
-    isdu_sdo_step(
+    yield from isdu_sdo_step(
         "write port",
         request,
         sdo.write_uint8,
@@ -132,7 +161,7 @@ def write_isdu_header(
         2,
         request["port"],
     )
-    isdu_sdo_step(
+    yield from isdu_sdo_step(
         "write isdu index",
         request,
         sdo.write_uint16,
@@ -141,7 +170,7 @@ def write_isdu_header(
         3,
         request["index"],
     )
-    isdu_sdo_step(
+    yield from isdu_sdo_step(
         "write isdu subindex",
         request,
         sdo.write_uint8,
@@ -151,7 +180,7 @@ def write_isdu_header(
         request["subindex"],
     )
     if write_length:
-        isdu_sdo_step(
+        yield from isdu_sdo_step(
             "write data length",
             request,
             sdo.write_uint8,
@@ -161,7 +190,7 @@ def write_isdu_header(
             request["length"],
         )
     if direction is not None:
-        isdu_sdo_step(
+        yield from isdu_sdo_step(
             "write direction",
             request,
             sdo.write_uint8,
@@ -190,7 +219,7 @@ def require_isdu_success(status, request):
 def poll_isdu_status(runtime, slave_index, request):
     deadline = time.monotonic() + ISDU_STATUS_POLL_TIMEOUT
     while True:
-        status = isdu_sdo_step(
+        status = yield from isdu_sdo_step(
             "read isdu error",
             request,
             runtime.ethercat_master.sdo.read_uint16,
@@ -202,7 +231,7 @@ def poll_isdu_status(runtime, slave_index, request):
             return status
         if time.monotonic() >= deadline:
             return status
-        time.sleep(ISDU_STATUS_POLL_PERIOD)
+        yield SdoDelay(ISDU_STATUS_POLL_PERIOD)
 
 
 def parse_isdu_request(message, require_value):
@@ -387,7 +416,7 @@ def validate_iodd_subindex(variable, request):
 
 def isdu_sdo_step(step, request, operation, *args, **kwargs):
     try:
-        return operation(*args, **kwargs)
+        return (yield sdo_call(operation, *args, retryable=step.startswith('read'), **kwargs))
     except DeviceRejectedException as exception:
         raise DeviceRejectedException(
             operation=exception.operation,
@@ -421,7 +450,7 @@ def sdo_value_arg(args):
 
 
 def read_isdu_data_payload(runtime, slave_index, request, read_length):
-    payload = isdu_sdo_step(
+    payload = yield from isdu_sdo_step(
         "read data",
         request,
         runtime.ethercat_master.read_sdo,
@@ -437,7 +466,7 @@ def write_isdu_data_payload(runtime, slave_index, request, payload):
     data = bytes(payload)
     if len(data) < ISDU_MAX_DATA_BYTES:
         data += bytes(ISDU_MAX_DATA_BYTES - len(data))
-    isdu_sdo_step(
+    yield from isdu_sdo_step(
         "write data",
         request,
         runtime.ethercat_master.write_sdo,

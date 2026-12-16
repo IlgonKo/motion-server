@@ -6,6 +6,7 @@ reset a method that may still be writing nonvolatile memory.
 import time
 
 from device.parameter_save import PendingParameterSave
+from ethercat.sdo_steps import run_sdo_steps, sdo_call
 from motion_server.failure import (
     CommunicationException,
     DeviceRejectedException,
@@ -38,7 +39,7 @@ class CmmtParameterSave:
         self.deadline = None
 
     def pending(self):
-        return PendingParameterSave(self.poll, self.cancel)
+        return PendingParameterSave(self.poll, self.cancel, self.poll_steps)
 
     def cancel(self):
         # The accepted device operation is not a cancellable database request.
@@ -48,6 +49,9 @@ class CmmtParameterSave:
             self.release()
 
     def poll(self):
+        return run_sdo_steps(self.poll_steps())
+
+    def poll_steps(self):
         if not self.active:
             failure = CommunicationException("parameter_save_cancelled")
             failure.operation_context = {
@@ -62,7 +66,7 @@ class CmmtParameterSave:
             return None
         self.next_poll = now + self.POLL_INTERVAL
         try:
-            result = self._step(now)
+            result = yield from self._step()
         except Exception as failure:
             # Release the reservation even on an unexpected programming error.
             # Preserve a confirmed device result when subsequent reset fails.
@@ -91,16 +95,16 @@ class CmmtParameterSave:
 
     def _read(self, subindex, *, wide=False):
         reader = self.sdo.read_uint16 if wide else self.sdo.read_uint8
-        return reader(self.axis, self.profile.PARAMETER_SAVE_INDEX, subindex)
+        return sdo_call(reader, self.axis, self.profile.PARAMETER_SAVE_INDEX, subindex)
 
     def _control(self, value):
-        self.sdo.write_uint8(
+        return sdo_call(self.sdo.write_uint8,
             self.axis, self.profile.PARAMETER_SAVE_INDEX,
             self.profile.PARAMETER_SAVE_COMMAND_SUBINDEX, value,
         )
 
     def _status(self):
-        self.status = self._read(self.profile.PARAMETER_SAVE_STATUS_SUBINDEX)
+        self.status = yield self._read(self.profile.PARAMETER_SAVE_STATUS_SUBINDEX)
         if self.status not in (0, 1, 2, 3):
             raise InvalidStateException("parameter_save", self.status)
         return self.status
@@ -109,55 +113,55 @@ class CmmtParameterSave:
         if now >= self.deadline:
             raise OperationTimeoutException(operation, timeout)
 
-    def _step(self, now):
+    def _step(self):
         p = self.profile
         if self.phase == "check_status":
-            status = self._status()
+            status = yield from self._status()
             if status == 1:
                 raise OperationConflictException("parameter_save", "parameter_save")
             self.phase = "check_control" if status == 0 else "reset_before"
         elif self.phase == "check_control":
-            command = self._read(p.PARAMETER_SAVE_COMMAND_SUBINDEX)
+            command = yield self._read(p.PARAMETER_SAVE_COMMAND_SUBINDEX)
             if command != 0:
                 # A start write may precede the first executing status update.
                 # Do not clear an unconfirmed outstanding start request.
                 raise OperationConflictException("parameter_save", "parameter_save")
             self.phase = "select"
         elif self.phase == "reset_before":
-            self._control(0)
+            yield self._control(0)
             self.deadline = time.monotonic() + self.RESET_TIMEOUT
             self.phase = "wait_ready"
         elif self.phase == "wait_ready":
-            status = self._status()
+            status = yield from self._status()
             if status == 0:
                 self.phase = "select"
             elif status == 1:
                 raise OperationConflictException("parameter_save", "parameter_save")
             else:
-                self._wait(now, "parameter_save_prepare", self.RESET_TIMEOUT)
+                self._wait(time.monotonic(), "parameter_save_prepare", self.RESET_TIMEOUT)
         elif self.phase == "select":
-            self.sdo.write_uint16(
+            yield sdo_call(self.sdo.write_uint16,
                 self.axis, p.PARAMETER_SAVE_INDEX,
                 p.PARAMETER_SAVE_SELECTION_SUBINDEX, 1,
             )
             self.phase = "start"
         elif self.phase == "start":
-            self._control(1)
+            yield self._control(1)
             self.deadline = time.monotonic() + self.SAVE_TIMEOUT
             self.phase = "wait_end"
         elif self.phase == "wait_end":
-            status = self._status()
+            status = yield from self._status()
             if status in (2, 3):
                 self.phase = "read_code"
             else:
                 # Ready immediately after start may be a delayed status update.
                 # It is not evidence that the new save has completed.
-                self._wait(now, "parameter_save", self.SAVE_TIMEOUT)
+                self._wait(time.monotonic(), "parameter_save", self.SAVE_TIMEOUT)
         elif self.phase == "read_code":
-            self.return_code = self._read(p.PARAMETER_SAVE_RETURN_CODE_SUBINDEX, wide=True)
+            self.return_code = yield self._read(p.PARAMETER_SAVE_RETURN_CODE_SUBINDEX, wide=True)
             self.phase = "read_value"
         elif self.phase == "read_value":
-            value = self._read(p.PARAMETER_SAVE_RETURN_VALUE_SUBINDEX, wide=True)
+            value = yield self._read(p.PARAMETER_SAVE_RETURN_VALUE_SUBINDEX, wide=True)
             self.store_result = {
                 "status": self.status,
                 "return_code": self.return_code,
@@ -169,16 +173,16 @@ class CmmtParameterSave:
                 self.primary_failure = OperationException("parameter_save_result")
             self.phase = "reset_after"
         elif self.phase == "reset_after":
-            self._control(0)
+            yield self._control(0)
             self.deadline = time.monotonic() + self.RESET_TIMEOUT
             self.phase = "wait_reset"
         elif self.phase == "wait_reset":
-            status = self._status()
+            status = yield from self._status()
             if status == 0:
                 if self.primary_failure:
                     raise self.primary_failure
                 # Public status is the confirmed final ready state, whereas
                 # operation_context.store_result retains the raw ended state.
                 return {**self.store_result, "status": 0}
-            self._wait(now, "parameter_save_reset", self.RESET_TIMEOUT)
+            self._wait(time.monotonic(), "parameter_save_reset", self.RESET_TIMEOUT)
         return None

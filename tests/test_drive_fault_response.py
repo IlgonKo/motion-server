@@ -99,9 +99,21 @@ class DriveFaultResponseTest(unittest.TestCase):
     def test_fault_reset_leaves_velocity_zero_and_axis_not_enabled(self):
         runtime, state, _ = self.make_runtime("pv")
         hold_faulted_axes(runtime, state)
-        with patch("motion_server.handlers.command.axis_state.exchange"):
-            reset_faults(runtime, state, [0])
+        from motion_server.diagnostic import DiagnosticManager
+        runtime.pdo_command_boundary = 0
+        runtime.pdo_feedback_valid = True
+        runtime.cycle_time = 0.01
+        state["diagnostic_manager"] = DiagnosticManager()
+        pending = reset_faults(runtime, state, [0])
         pdo = runtime.slaves[0].rxpdo
+        for cycle in range(1, 12):
+            runtime.pdo_feedback_cycle = runtime.pdo_command_boundary = cycle
+            runtime.pdo_feedback_commands = ((3, pdo.controlword),)
+            runtime.slaves[0].txpdo.statusword = 0x21 if pdo.controlword == 6 else 0x23
+            if pending.poll() is not None:
+                break
+        else:
+            self.fail("Fault Reset did not complete")
         self.assertEqual(pdo.target_velocity, 0)
         self.assertEqual(pdo.controlword, 7)
         self.assertEqual(state["motion_modes"][0], "pv")

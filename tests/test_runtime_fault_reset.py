@@ -71,23 +71,23 @@ class RuntimeFaultResetTest(unittest.TestCase):
         self.assertIs(session.runtime_state, ServerRuntimeState.FAULT)
 
     def test_axis_fault_reset_only_acknowledges_selected_axis(self):
-        runtime, session, state = runtime_state()
+        from device.cia402.state_machine import CiA402State
+        from tests.test_axis_preparation import PreparationRuntime, finish_control
+        runtime = PreparationRuntime([CiA402State.FAULT, CiA402State.FAULT])
+        manager = runtime.diagnostic_manager
         axis_zero = DiagnosticSource(DiagnosticSourceType.AXIS, 0)
-        fault = session.diagnostic_manager.detect(AXIS_DRIVE_FAULT, axis_zero)
+        axis_one = DiagnosticSource(DiagnosticSourceType.AXIS, 1)
+        selected = manager.detect(AXIS_DRIVE_FAULT, axis_zero)
+        peer = manager.detect(AXIS_DRIVE_FAULT, axis_one)
 
-        with patch(
-            "motion_server.handlers.command.axis_state.reset_faults"
-        ) as device_reset:
-            result = fault_reset_axes(
-                {"cmd": "system/axis/fault_reset", "axis": 0},
-                runtime,
-                state,
-                {},
-            )
-
-        device_reset.assert_called_once_with(runtime, state, [0])
-        self.assertEqual(result["fault_count"], 1)
-        self.assertIsNotNone(fault.history.acknowledged_at)
+        deferred = fault_reset_axes(
+            {"cmd": "system/axis/fault_reset", "axis": 0},
+            runtime, {"diagnostic_manager": manager}, {},
+        )
+        self.assertIsNone(selected.history.acknowledged_at)
+        self.assertEqual(finish_control(runtime, deferred)["fault_count"], 1)
+        self.assertIsNotNone(selected.history.acknowledged_at)
+        self.assertIsNone(peer.history.acknowledged_at)
 
     def test_global_fault_blocks_motion_but_allows_safety_and_recovery(self):
         runtime, session, state = runtime_state()

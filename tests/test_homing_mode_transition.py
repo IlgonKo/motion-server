@@ -16,7 +16,7 @@ from motion_server.failure import (
 from motion_server.handlers.command.axis_state import disable, stop_axes
 from motion_server.handlers.command.homing import start_homing, update_homing_state
 from tests.test_bus_recovery import recovery_state
-from tests.test_homing_command_contract import HomingRuntime, home
+from tests.test_homing_command_contract import HomingRuntime, home, restore
 from tests.test_stop_command_contract import stop_state
 
 
@@ -89,6 +89,7 @@ class HomingModeTransitionTest(unittest.TestCase):
                     exchange(runtime, cycles=4)
                     state["homing"]["start_time"] -= 1
                     update_homing_state(runtime, state)
+                    restore(runtime, state)
                     self.assertEqual(state["homing"]["state"], "complete")
                     self.assertEqual(state["motion_modes"], [original, original])
                     self.assertFalse(runtime.slaves[0].rxpdo.controlword & 0x10)
@@ -97,6 +98,9 @@ class HomingModeTransitionTest(unittest.TestCase):
         runtime = DelayedModeRuntime(delays=(1, 30))
         state = stop_state(["pv", "pv"])
         deferred = home(runtime, state, (0, 1))
+        for _ in range(4):
+            exchange(runtime, cycles=1)
+            deferred.poll()
         self.assertEqual(runtime.slaves[0].txpdo.mode_of_operation_display, 6)
         self.assertEqual(runtime.slaves[1].txpdo.mode_of_operation_display, 3)
         self.assertEqual(runtime.start_edges, [])
@@ -161,7 +165,7 @@ class HomingModeTransitionTest(unittest.TestCase):
         stop_axes({"cmd": "system/axis/stop", "axis": 0}, runtime, state, {"id": 1})
         with self.assertRaises(InvalidStateException):
             deferred.poll()
-        exchange(runtime, cycles=30)
+        restore(runtime, state)
         self.assertEqual(runtime.start_edges, [])
         self.assertEqual(state["homing"]["state"], "stopped")
         self.assertEqual(state["motion_modes"][0], "pv")
@@ -175,6 +179,7 @@ class HomingModeTransitionTest(unittest.TestCase):
             with self.assertRaises(AuthorityRequiredException):
                 deferred.poll()
             self.assertEqual(runtime.start_edges, [])
+            restore(runtime, state)
             self.assertFalse(state["homing"]["active"])
 
     def test_disabled_or_fault_feedback_prevents_late_start(self):
@@ -209,49 +214,49 @@ class HomingModeTransitionTest(unittest.TestCase):
         deferred.cancel()
         self.assertEqual(len(runtime.sent), count)
         runtime.sdo.write_int8.assert_not_called()
+        self.assertNotIn("_start_pending", state["homing"])
+        with self.assertRaises(InvalidStateException):
+            deferred.poll()
+        restore(runtime, state)
         self.assertFalse(state["homing"]["active"])
+        self.assertEqual(runtime.start_edges, [])
+
+    def test_mode_lost_before_start_does_not_send_start(self):
+        runtime = DelayedModeRuntime(delays=(1, 1), controlword=0x010F)
+        state = stop_state(["pv", "pv"])
+        deferred = home(runtime, state)
+        for _ in range(3):
+            exchange(runtime, cycles=1)
+            deferred.poll()
+        exchange(runtime, cycles=2)
+        runtime.slaves[0].txpdo.mode_of_operation_display = 3
         with self.assertRaises(InvalidStateException):
             deferred.poll()
         self.assertEqual(runtime.start_edges, [])
 
-    def test_mode_lost_before_start_does_not_send_start(self):
-        runtime = DelayedModeRuntime()
-        state = stop_state(["pv", "pv"])
-        deferred = home(runtime, state)
-        runtime.slaves[0].txpdo.mode_of_operation_display = 6
-        original_exchange = exchange
-        def lose_mode(rt, **kwargs):
-            original_exchange(rt, **kwargs)
-            rt.slaves[0].txpdo.mode_of_operation_display = 3
-        with patch("motion_server.handlers.command.homing.exchange", side_effect=lose_mode):
-            with self.assertRaises(InvalidStateException):
-                deferred.poll()
-        self.assertEqual(runtime.start_edges, [])
-
-    def test_partial_mode_write_failure_clears_stale_start(self):
+    def test_stale_start_is_cleared_without_mailbox_write(self):
         runtime = DelayedModeRuntime(controlword=0x001F)
         state = stop_state(["pv", "pv"])
         runtime.sdo.write_int8.side_effect = OSError("mailbox unavailable")
-        with self.assertRaisesRegex(OSError, "mailbox unavailable"):
-            home(runtime, state)
-        self.assertFalse(state["homing"]["active"])
-        self.assertEqual(runtime.slaves[0].rxpdo.controlword, 0x010F)
-        self.assertEqual(state["motion_modes"][0], "pv")
-        self.assertEqual(runtime.start_edges, [])
+        deferred = home(runtime, state)
+        self.assertEqual(runtime.slaves[0].rxpdo.controlword & 0x0010, 0)
+        advance(runtime, deferred)
+        runtime.sdo.write_int8.assert_not_called()
+        self.assertEqual(runtime.started[0], 1)
 
     def test_runtime_replacement_returns_correlated_failure_and_cancels(self):
         runtime = DelayedModeRuntime()
         state = stop_state(["pv", "pv"])
         deferred = home(runtime, state)
         request = {"cmd": "system/axis/home", "request_id": "home-replaced"}
-        client = {"pending_responses": [(request, deferred, runtime)]}
+        client = {"pending_responses": [(request, deferred, runtime, 0)]}
         with patch("motion_server.app.client_transport.send_client_message") as send:
             process_pending_responses(client, object())
         response = send.call_args.args[1]
         self.assertEqual(response["request_id"], "home-replaced")
         self.assertEqual(response["result"], "fail")
         self.assertFalse(client["pending_responses"])
-        self.assertFalse(state["homing"]["active"])
+        self.assertNotIn("_start_pending", state["homing"])
         self.assertEqual(runtime.start_edges, [])
 
     def test_confirmation_after_deadline_cannot_start(self):
@@ -270,6 +275,7 @@ class HomingModeTransitionTest(unittest.TestCase):
         state = stop_state(["pv", "pv"])
         old = home(runtime, state)
         stop_axes({"cmd": "system/axis/stop", "axis": 0}, runtime, state, {"id": 1})
+        restore(runtime, state)
         new = home(runtime, state)
         current = state["homing"]
         with self.assertRaises(InvalidStateException):
@@ -299,6 +305,10 @@ class HomingModeTransitionTest(unittest.TestCase):
                 pending = home(runtime, state, (0, 1))
                 if running:
                     advance(runtime, pending)
+                else:
+                    for _ in range(2):
+                        exchange(runtime, cycles=1)
+                        pending.poll()
                 for slave in runtime.slaves:
                     slave.rxpdo.target_velocity = 200
                     slave.rxpdo.velocity_offset = 50
@@ -319,11 +329,12 @@ class HomingModeTransitionTest(unittest.TestCase):
                     patch("motion_server.handlers.command.axis_state.axes_status_message", return_value={}),
                 ):
                     disable({"cmd": "system/axis/disable", "axis": 0}, runtime, state, {"id": 1})
+                    restore(runtime, state)
 
                 self.assertEqual(frames[0][0], (6, 0x0007, 0, 0))
                 for axis_index in (0, 1):
                     restored = next(frame[axis_index] for frame in frames if frame[axis_index][0] == 3)
-                    expected_cw = 0x0007 if axis_index == 0 else peer_stop_cw
+                    expected_cw = 0x0007 if axis_index == 0 else peer_stop_cw | 0x0100
                     self.assertEqual(restored[1:], (expected_cw, 0, 0))
                 self.assertTrue(peer_stop_cw & 0x0008)
                 self.assertEqual(state["homing"]["state"], "stopped")
