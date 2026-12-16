@@ -3,8 +3,9 @@
 ## 현재 상태
 
 - 등록일: 2026-12-11
-- 상태: `open`
+- 상태: `in_progress`
 - 우선순위: 높음
+- 진행 상황: Windows 내장 Mock 전송 처리와 가상축·가상 CPX 1차 기능 검증 완료. PySOEM/SOEM 패치, wheel 빌드, 실제 메일박스 검증이 남아 있다.
 - 관련: [TD-056 운전 중 PDO 메인 루프의 동기 대기·통신 정리](TD-056-axis-fault-reset-heartbeat.md).
 
 ## 문제와 확인 근거
@@ -149,6 +150,36 @@
   제어권 유지를 확인한다. 기존 Heartbeat 제한 시간은 변경하지 않는다.
 - [DEC-057](../../decisions.md#dec-057-windows-공식-지원-및-검증-범위)에 따라 Windows에서는
   주기 성능과 jitter를 판정하지 않는다. Mock의 WKC를 실제 EtherCAT 통신 성능의 근거로 사용하지 않는다.
+
+### Windows 1차 구현 및 검증 결과 · 2026-12-16
+
+- Windows 로컬 회귀 시험 337건이 통과했다. 그중 TD-058 전용 18건은 저장소 루트에서
+  `python -B -m unittest tests.test_td058_cyclic_sdo tests.test_td058_mock_tcp`로 실행할 수 있다.
+- [전송 상태 처리](../../../ethercat/sdo_transfer.py)와 [Mock 메일박스](../../../ethercat/mock_mailbox.py)를
+  [운전 중 SDO 스케줄러](../../../motion_server/app/cyclic_sdo.py)에 연결했다. 기동 전 구성·읽기와
+  PySOEM 경로는 기존 동기 전송을 사용한다. 공개 API와 설정 항목은 유지했다.
+- [전송 단위 시험](../../../tests/test_td058_cyclic_sdo.py)에서 Bus당 1건, 주기당 신규 프레임 최대 1개,
+  송신 여유 시간, 큐 만료, 읽기 재시도, Abort, 쓰기 응답 유실, 제어권 상실, 취소와 재연결 후
+  이전 응답 폐기를 확인했다. 전송 기한은 첫 메일박스 확인부터 계산했다.
+- AP 512바이트·ISDU 238바이트를 한 번에 처리하는 경우와 64바이트씩 분할하는 경우를 검증했다.
+  64바이트는 Mock 시험 조건이다. 장치 Busy 1초는 장치 작업 시간 초과로, 상태 SDO 응답 누락
+  500 ms는 `sdo_read` 통신 시간 초과로 구분됐다. 분할 송수신은 전체 1초 기한을 공유한다.
+- [로컬 TCP 시험](../../../tests/test_td058_mock_tcp.py)은 10 ms 설정의 가상 CMMT-AS 6축과
+  CPX 한 대를 사용했다. 1·2·4바이트 OD 쓰기와 읽기, Profile 설정 후 `0x6081` 읽기를 확인했다.
+  한 요청을 250 ms 지연하고 다른 요청의 응답을 누락시켰다. 각각 성공과 시간 초과로 한 번씩
+  응답했고 같은 OD를 다시 읽을 수 있었다. 두 TCP 세션, Feedback, 상태 조회와 제어권이 유지됐다.
+- Heartbeat 주기 50 ms와 제한 200 ms를 유지했다. 한 회차의 최대 수신 간격은 제어 클라이언트
+  72.2 ms, 조회 클라이언트 72.0 ms였다. 가상 게이트웨이와 Python Reference Client 사이의
+  요청부터 최종 응답까지 걸린 시간은 아래와 같다.
+
+| TCP 요청 | 쓰기 | 읽기 |
+| --- | ---: | ---: |
+| AP 파라미터 | 640.4 ms | 640.0 ms |
+| IO-Link ISDU | 480.1 ms | 480.4 ms |
+
+네 요청은 IO Control Panel의 기본 요청 제한 3초와 Python Reference Client의 기본 제한 5초 안에
+완료됐다. IO Control Panel은 설정값만 비교했다. Mock은 메모리에서 요청별 응답을 격리한다.
+실제 프레임 회수, 늦은 메일박스 응답의 식별과 폐기, PDO 주기 성능은 후속 검증 대상이다.
 
 ### 장비 준비 후 검증 · 보류
 

@@ -2,7 +2,8 @@ import time
 
 from ethercat.distributed_clock import DistributedClock
 from ethercat.master_pdo_runtime import MasterPdoRuntime
-from ethercat.sdo_access import SdoAccess
+from ethercat.mock_mailbox import MockMailbox
+from ethercat.sdo_access import SdoAccess, SdoPlan
 from ethercat.working_counter import WorkingCounter
 from motion_server.failure import (
     CommunicationException,
@@ -44,6 +45,8 @@ class MockMaster:
         self.lifecycle_events = []
         self.last_diagnostics = []
         self.sdo = SdoAccess(self)
+        self.sdo_mailbox = MockMailbox(self)
+        self._sdo_plan = None
         for _ in self._slave_endpoints:
             self.working_counter.add_slave()
 
@@ -98,7 +101,24 @@ class MockMaster:
             if callable(reset_inputs):
                 reset_inputs()
 
+    def plan_sdo(self, operation):
+        """Resolve the next raw transfer once, inside the single Master loop."""
+        plan = SdoPlan()
+        self._sdo_plan = plan
+        try:
+            result = operation()
+        finally:
+            self._sdo_plan = None
+        if plan.request is not None and plan.request.reading:
+            if result is not plan:
+                raise RuntimeError("Consume SDO read results after yielding the request")
+        else:
+            plan.result = result
+        return plan
+
     def write_sdo(self, slave_index, index, subindex, payload):
+        if self._sdo_plan is not None:
+            return self._sdo_plan.write(slave_index, index, subindex, payload)
         try:
             self._slave_endpoints[int(slave_index)].write_sdo(
                 index, subindex, payload,
@@ -107,6 +127,8 @@ class MockMaster:
             self._raise_sdo_exception(exception, "sdo_write")
 
     def read_sdo(self, slave_index, index, subindex, size):
+        if self._sdo_plan is not None:
+            return self._sdo_plan.read(slave_index, index, subindex, size)
         try:
             return self._slave_endpoints[int(slave_index)].read_sdo(
                 index, subindex, size,
@@ -232,6 +254,7 @@ class MockMaster:
             raise CommunicationException("bus_transport_disconnected")
 
     def _reset_processdata_state(self):
+        self.sdo_mailbox.reset()
         self._outputs_sent = False
         self._processdata_prepared = False
         self.wkc = 0

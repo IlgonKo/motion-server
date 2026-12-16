@@ -1,6 +1,35 @@
 import struct
 
+from ethercat.sdo_transfer import SdoRequest
 from motion_server.failure import DeviceAccessException
+
+
+class SdoPlan:
+    """Resolve one scheduled call through the existing selector and type codecs.
+
+    Planning performs no device I/O. A typed read registers its decoder, while
+    a write's return value is released only after the final mailbox reply.
+    """
+
+    def __init__(self):
+        self.request = None
+        self.decode = bytes
+        self.result = None
+
+    def _set(self, request):
+        if self.request is not None:
+            raise RuntimeError("A cyclic step must contain only one raw SDO operation")
+        self.request = request
+
+    def read(self, slave, index, subindex, size):
+        self._set(SdoRequest(slave, index, subindex, size))
+        return self
+
+    def write(self, slave, index, subindex, payload):
+        self._set(SdoRequest(slave, index, subindex, len(payload), bytes(payload)))
+
+    def complete(self, data):
+        return self.decode(data) if self.request.reading else self.result
 
 
 class SdoAccess:
@@ -72,6 +101,9 @@ class SdoAccess:
             subindex,
             int(size),
         )
+        if isinstance(payload, SdoPlan):
+            payload.decode = decode_string_payload
+            return payload
         return decode_string_payload(payload)
 
     def _write(self, data_type, slave_index, index, subindex, value):
@@ -84,6 +116,13 @@ class SdoAccess:
         payload = self.transport.read_sdo(
             slave_index, index, subindex, size
         )
+        if isinstance(payload, SdoPlan):
+            payload.decode = lambda data: self._decode(data_format, size, data)
+            return payload
+        return self._decode(data_format, size, payload)
+
+    @staticmethod
+    def _decode(data_format, size, payload):
         if len(payload) < size:
             raise DeviceAccessException(
                 operation="sdo_read_short_payload",

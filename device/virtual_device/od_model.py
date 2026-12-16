@@ -26,6 +26,7 @@ class VirtualOdModel:
 
     def __init__(self):
         self.entries = {}
+        self._role_definitions = {}
         self.last_write_key = None
         self.write_generation = 0
         self.objects = _RuntimeValueView(self)
@@ -60,6 +61,7 @@ class VirtualOdModel:
             definition,
             default,
         )
+        self._role_definitions.clear()
         return definition
 
     def overlay(self, index, subindex=0, **changes):
@@ -75,12 +77,16 @@ class VirtualOdModel:
         definition = replace(current.definition, **supplied)
         value = changes["default"] if "default" in changes else current.value
         self.entries[key] = VirtualOdEntry(definition, value)
+        self._role_definitions.clear()
         return definition
 
     def definition(self, index, subindex=None):
         return self.entries[self._storage_key(index, subindex)].definition
 
     def definition_by_role(self, role):
+        # Only definitions are immutable. Always read the live OD value.
+        if role in self._role_definitions:
+            return self._role_definitions[role]
         matches = [
             entry.definition
             for entry in self.entries.values()
@@ -91,6 +97,7 @@ class VirtualOdModel:
                 f"Expected one OD definition for role {role!r}, "
                 f"found {len(matches)}"
             )
+        self._role_definitions[role] = matches[0]
         return matches[0]
 
     def write_role(self, role, value):
