@@ -22,7 +22,7 @@ from motion_server.handlers.command.jog import (
 )
 
 
-STANDSTILL_SAMPLES = 11
+STANDSTILL_SAMPLES = 6  # Five 10 ms intervals.
 
 
 class JogRuntime:

@@ -452,7 +452,8 @@ Examples:
 Enable과 Disable은 지령을 PDO로 송신한 뒤 새 유효 Statusword에서 대상 축의
 Servo On 또는 Servo Off가 확인되면 Success를 반환한다. 다축 요청에서 일부 축만
 확인되면 `PARTIAL_FAILURE`로 대상을 구분한다. Disable의 Success는 Servo Off를 확인하며,
-정지 여부는 별도의 공통 정지 판정을 따른다.
+정지 여부는 별도의 공통 정지 판정을 따른다. 최소 50 ms 동안 서로 다른 유효 PDO 3개 이상에서
+실제 속도가 계속 0이고 실제 위치 변동 폭이 1 count 이하여야 한다.
 
 PP 위치 이동, Homing 시작 및 모드 변경은 유효한 PDO의 실제 속도·위치로 대상 축의
 정지가 확인되고 진행 중인 지령이 없을 때 접수한다. PP의 접수 보호는 목표 도달과 정지가

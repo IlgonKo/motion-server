@@ -111,11 +111,11 @@ class AuthorityReleaseShutdownTest(unittest.TestCase):
             runtime.frame()
         self.assertFalse(process_pending_authority_release(runtime, active_state))
         runtime.slaves[0].txpdo.actual_velocity = 0
-        for _ in range(10):
+        for _ in range(5):
             runtime.frame()
             self.assertFalse(process_pending_authority_release(runtime, active_state))
         runtime.frame(valid=False)
-        for _ in range(10):
+        for _ in range(5):
             runtime.frame()
             self.assertFalse(process_pending_authority_release(runtime, active_state))
         runtime.frame()
@@ -130,13 +130,13 @@ class AuthorityReleaseShutdownTest(unittest.TestCase):
     def test_release_does_not_reuse_confirmed_standstill_from_before_stop(self):
         runtime = Runtime([0x0027, 0x0027])
         active_state = state()
-        for _ in range(11):
+        for _ in range(6):
             runtime.frame()
         begin_authority_release(
             {"cmd": "system/authority/release"}, client(), active_state, runtime,
         )
         self.assertFalse(process_pending_authority_release(runtime, active_state))
-        for _ in range(10):
+        for _ in range(5):
             runtime.frame()
             self.assertFalse(process_pending_authority_release(runtime, active_state))
         runtime.frame()

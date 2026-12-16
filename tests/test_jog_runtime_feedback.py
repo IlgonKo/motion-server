@@ -54,7 +54,7 @@ class JogRuntimeFeedbackTest(unittest.TestCase):
         runtime.prepare_processdata()
         boundary = runtime.pdo_command_boundary
         self.assertEqual(boundary, 1)
-        for _ in range(11):
+        for _ in range(6):
             self.clock += .01
             runtime.send_processdata()
             runtime.receive_processdata()

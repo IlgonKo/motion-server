@@ -87,7 +87,7 @@ MotionServerApplication.from_source(ConfigurationSource(project_root=Path(sys.ar
             for axis in range(3):
                 success(self.client.request({"cmd": "system/axis/enable", "axis": axis}))
             self.wait_for(lambda f: all(s & 0x006f == 0x27 for s in f["statuswords"]))
-            # Servo On and the 100 ms standstill observation are separate.
+            # Servo On and the standstill observation are separate.
             stable_from = time.monotonic()
             self.wait_for(lambda f: time.monotonic() - stable_from >= .13
                           and all(abs(v) < 1e-9 for v in f["actual_velocities"]))

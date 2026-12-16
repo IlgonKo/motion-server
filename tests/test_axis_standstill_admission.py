@@ -46,13 +46,32 @@ class AxisStandstillAdmissionTest(unittest.TestCase):
                                observed_at=self.now, cycle_time=.010)
 
     def window(self, **feedback):
-        for _ in range(11):
+        for _ in range(6):  # Six samples at 10 ms span 50 ms.
             self.sample(**feedback)
 
     def assert_held(self):
         update_motion_reservations(self.runtime, self.state)
         with self.assertRaises(OperationConflictException):
             require_motion_idle(self.runtime, self.state, [0], "test")
+
+    def test_pp_releases_at_50ms_of_fresh_standstill_after_ack(self):
+        reached = 1 << 10
+        self.window(bits=reached)
+        reserve_motion(self.runtime, self.state, 0, position=0, pp_acknowledged=True)
+        self.sample(bits=reached)
+        self.sample(bits=reached, elapsed=.025)
+        self.sample(bits=reached, elapsed=.024999)
+        self.assert_held()
+        self.sample(bits=reached, elapsed=.000001)
+        update_motion_reservations(self.runtime, self.state)
+        require_motion_idle(self.runtime, self.state, [0], "test")
+
+    def test_50ms_still_requires_three_distinct_samples(self):
+        self.sample()
+        self.sample(elapsed=.050)
+        self.assertFalse(self.standstill.confirmed(0))
+        self.sample()
+        self.assertTrue(self.standstill.confirmed(0))
 
     def test_stop_uses_position_and_velocity_independently_of_mode_and_statusword(self):
         for mode in (1, 3, -3, 6, 8):
@@ -74,11 +93,11 @@ class AxisStandstillAdmissionTest(unittest.TestCase):
         self.window()
         self.standstill.invalidate(self.cycle)
         self.assertFalse(self.standstill.confirmed(0))
-        for _ in range(10):
+        for _ in range(5):
             self.sample()
         self.sample(word=0x10F)
         self.assertFalse(self.standstill.confirmed(0))
-        for _ in range(10):
+        for _ in range(5):
             self.sample(word=0x10F)
         self.assertTrue(self.standstill.confirmed(0))
 
