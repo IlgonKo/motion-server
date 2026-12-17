@@ -155,20 +155,43 @@ available             owner가 없는 free 상태인지 여부
 
 서버가 주기적으로 송신하는 전체 runtime feedback event다. I/O 장치가 설정되어 있으면 `io.devices`에 현재 process image 상태도 포함된다.
 
+`motion_idle`은 `statuswords`와 같은 순서와 길이의 축별 boolean 배열이다. 예를 들어
+`[true, false]`이면 축 0은 공통 정지 조건을 충족하고 진행 중인 모션이 없으며, 축 1은 아직 이 조건을 충족하지 않았다.
+
+- 유효한 최신 PDO에서 정지가 확인되고 접수 대기·운전 중인 모션이나 후속 명령을 막는 예약이 없으면 `true`다.
+  PP에서는 실제 속도가 0이어도 목표 도달과 정지 확인을 기다리는 동안 `false`다.
+- 정지 관측이 부족하거나 PDO가 무효이면 `false`다. Bus 단절 시 기존 축 수만큼 `false`를 보내고,
+  초기화 실패로 축 정보가 없으면 빈 배열을 보낸다.
+- 이 값은 조회 시점의 상태다. 제어권, Servo On, Fault, 운전 모드 등은 명령별로 검사한다.
+  PV 운전 중에는 `false`여도 속도를 갱신할 수 있다. 시퀀스에서는 필요한 목표 도달 조건도 확인한다.
+
 ```json
 {
   "type": "system/feedback",
+  "process_data_valid": true,
+  "server_health": {
+    "initialized": true,
+    "runtime_state": "normal",
+    "diagnostic_level": "normal",
+    "fault_count": 0,
+    "alarm_count": 0,
+    "representative_diagnostic": null,
+    "initialization_failure": null
+  },
   "target_positions": [0.0],
   "actual_positions": [0.0],
   "actual_velocities": [0.0],
   "statuswords": [33831],
+  "motion_idle": [true],
   "mode_displays": [1],
   "io": {
     "devices": [
       {
         "id": "io0",
-        "slave_index": 6,
+        "slave_index": 1,
         "profile": "cpx_ap_i_ec",
+        "input_bytes": 16,
+        "output_bytes": 16,
         "digital_inputs": [false, true],
         "digital_outputs": [true, false],
         "analog_inputs": [],
@@ -177,13 +200,18 @@ available             owner가 없는 free 상태인지 여부
       }
     ]
   },
-  "command_authority": {}
+  "command_authority": {
+    "owner": null,
+    "owned_by_this_client": false,
+    "available": true
+  }
 }
 ```
 
 ### system/axes/status
 
 전체 축 full snapshot을 요청한다. Axis Control Panel은 이 응답으로 축 수와 metadata를 파악한다.
+`data.motion_idle`은 `system/feedback`과 같은 기준으로 판정한 축별 boolean 배열이다.
 
 ```json
 {"cmd": "system/axes/status"}
@@ -214,6 +242,7 @@ available             owner가 없는 free 상태인지 여부
     "statuswords": [
       64
     ],
+    "motion_idle": [true],
     "motion_limits": [
       0.0,
       0.0,
@@ -315,6 +344,7 @@ RxPDO `profile_velocity` command value 갱신을 함께 수행하며, status의 
 ```
 
 응답은 `system/axes/status`에서 해당 축에 해당하는 값을 scalar 형태로 제공한다.
+`data.motion_idle`은 요청한 축의 정지·운전 상태를 나타내는 단일 boolean이다.
 
 ```json
 {
@@ -328,7 +358,8 @@ RxPDO `profile_velocity` command value 갱신을 함께 수행하며, status의 
     "command_position": 0.0,
     "command_velocity": 0.0,
     "statusword": 64,
-    "mode_display": 8,
+    "motion_idle": true,
+    "mode_display": 1,
     "motion_mode": "pp",
     "server_mode": "basic",
     "position_counts_per_unit": 1.0,

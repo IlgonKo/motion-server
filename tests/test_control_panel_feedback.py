@@ -304,15 +304,18 @@ class ServerHealthFeedbackTest(unittest.TestCase):
             motion_drive_to_api=lambda _axis, value, _kind: float(value),
         )
         slave = SimpleNamespace(
+            rxpdo=SimpleNamespace(controlword=15),
             txpdo=SimpleNamespace(
                 actual_position=12,
-                actual_velocity=3,
+                actual_velocity=0,
                 statusword=0x0027,
                 mode_of_operation_display=1,
             )
         )
         runtime = SimpleNamespace(
             slaves=[slave],
+            pdo_feedback_valid=True,
+            standstill=SimpleNamespace(confirmed=lambda axis: True),
             device_manager=SimpleNamespace(io=SimpleNamespace(devices=[])),
         )
         session = ServerSession(InitializationStatus.ready(), runtime=runtime)
@@ -321,6 +324,7 @@ class ServerHealthFeedbackTest(unittest.TestCase):
             "initialization_status": session.initialization_status,
             "diagnostic_manager": session.diagnostic_manager,
             "axis_devices": axis_devices,
+            "motion_modes": ["pp"],
             "target_positions": [10],
             "command_authority_owner": None,
         }
@@ -335,7 +339,9 @@ class ServerHealthFeedbackTest(unittest.TestCase):
         disconnected = system_feedback_message(runtime, state)
 
         self.assertTrue(normal["process_data_valid"])
+        self.assertEqual(normal["motion_idle"], [True])
         self.assertFalse(disconnected["process_data_valid"])
+        self.assertEqual(disconnected["motion_idle"], [False])
         self.assertEqual(disconnected["actual_positions"], [12.0])
         self.assertEqual(disconnected["target_positions"], [10.0])
         self.assertEqual(
@@ -363,6 +369,7 @@ class ServerHealthFeedbackTest(unittest.TestCase):
         feedback = system_feedback_message(None, state, client_id=1)
 
         self.assertFalse(feedback["process_data_valid"])
+        self.assertEqual(feedback["motion_idle"], [])
         self.assertEqual(feedback["actual_positions"], [])
         self.assertEqual(
             feedback["server_health"]["runtime_state"],

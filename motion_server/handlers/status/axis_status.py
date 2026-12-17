@@ -14,11 +14,21 @@ from motion_server.control.axis_units import (
     motion_limits_drive_to_api,
     profile_settings_drive_to_api,
 )
+from motion_server.control.motion_admission import axis_motion_idle
 from motion_server.diagnostic.models import (
     DiagnosticSource,
     DiagnosticSourceType,
 )
 from motion_server.diagnostic.serialization import diagnostic_status_snapshot
+from motion_server.handlers.status.server_health import process_data_is_valid
+
+
+def axes_motion_idle(runtime, state):
+    if runtime is None:
+        return []
+    if not process_data_is_valid(state):
+        return [False] * len(runtime.slaves)
+    return [axis_motion_idle(runtime, state, i) for i in range(len(runtime.slaves))]
 
 
 def axis_status_message(runtime, state, axis_index, client_id=None):
@@ -61,6 +71,7 @@ def axis_status_message(runtime, state, axis_index, client_id=None):
             runtime.trajectory_generators[axis_index].command_velocity,
         ),
         "statusword": int(runtime.slaves[axis_index].txpdo.statusword),
+        "motion_idle": process_data_is_valid(state) and axis_motion_idle(runtime, state, axis_index),
         "mode_display": int(
             runtime.slaves[axis_index].txpdo.mode_of_operation_display,
         ),
@@ -117,9 +128,9 @@ def axis_status_message(runtime, state, axis_index, client_id=None):
     }
 
 
-def axes_status_message(runtime, state, client_id=None):
+def axes_status_message(runtime, state, client_id=None, *, include_motion_idle=True):
     owner = state.get("command_authority_owner")
-    return {
+    message = {
         "type": "system/axes/status",
         "target_positions": [
             axis_position_drive_to_api(state, axis_index, value)
@@ -179,3 +190,6 @@ def axes_status_message(runtime, state, client_id=None):
             "available": owner is None,
         },
     }
+    if include_motion_idle:
+        message["motion_idle"] = axes_motion_idle(runtime, state)
+    return message

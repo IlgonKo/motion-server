@@ -1506,7 +1506,7 @@
           "then": {
             "properties": {
               "data": {
-                "$ref": "axis.json#/$defs/axes_status_data"
+                "$ref": "axis.json#/$defs/axes_control_data"
               }
             }
           }
@@ -1534,7 +1534,7 @@
           "then": {
             "properties": {
               "data": {
-                "$ref": "axis.json#/$defs/axes_status_data"
+                "$ref": "axis.json#/$defs/axes_control_data"
               }
             }
           }
@@ -2165,7 +2165,7 @@
           "then": {
             "properties": {
               "data": {
-                "$ref": "axis.json#/$defs/axes_status_data"
+                "$ref": "axis.json#/$defs/axes_control_data"
               }
             }
           }
@@ -2193,7 +2193,7 @@
           "then": {
             "properties": {
               "data": {
-                "$ref": "axis.json#/$defs/axes_status_data"
+                "$ref": "axis.json#/$defs/axes_control_data"
               }
             }
           }
@@ -2439,7 +2439,32 @@
         }
       ]
     },
+    "motion_idle": {
+      "type": "boolean",
+      "description": "Fresh PDO feedback confirms standstill and no pending or active motion blocks this axis. Command-specific prerequisites still apply."
+    },
+    "axes_motion_idle": {
+      "type": "array",
+      "description": "One motion_idle flag per axis, ordered like statuswords. Invalid process data gives false for every axis. Without a runtime the array is empty.",
+      "items": {
+        "$ref": "#/$defs/motion_idle"
+      }
+    },
     "axes_status_data": {
+      "$ref": "#/$defs/axes_snapshot_fields",
+      "properties": {
+        "motion_idle": {
+          "$ref": "#/$defs/axes_motion_idle"
+        }
+      },
+      "required": ["motion_idle"],
+      "unevaluatedProperties": false
+    },
+    "axes_control_data": {
+      "$ref": "#/$defs/axes_snapshot_fields",
+      "unevaluatedProperties": false
+    },
+    "axes_snapshot_fields": {
       "type": "object",
       "properties": {
         "target_positions": {
@@ -2598,8 +2623,7 @@
         "device_diagnostics",
         "diagnostic_status",
         "command_authority"
-      ],
-      "additionalProperties": false
+      ]
     },
     "axis_status_data": {
       "type": "object",
@@ -2624,6 +2648,9 @@
         },
         "statusword": {
           "type": "integer"
+        },
+        "motion_idle": {
+          "$ref": "#/$defs/motion_idle"
         },
         "mode_display": {
           "type": "integer"
@@ -2711,6 +2738,7 @@
         "command_position",
         "command_velocity",
         "statusword",
+        "motion_idle",
         "mode_display",
         "motion_mode",
         "server_mode",

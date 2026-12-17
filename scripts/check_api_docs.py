@@ -47,6 +47,8 @@ def check():
                         raise ValueError(f'Unknown command {value["cmd"]}')
                     for error in api_contracts().request_errors(value['cmd'], value):
                         errors.append(f'JSON example {number}: {error.message}')
+                elif value.get('type') == 'system/feedback':
+                    api_contracts().feedback_validator().validate(value)
                 elif value.get('type') in names:
                     api_contracts().response_validator(value['type']).validate(value)
                 elif value.get('type') == 'command_rejected' or 'ok' in value:

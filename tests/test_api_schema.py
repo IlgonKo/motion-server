@@ -114,10 +114,35 @@ class ApiSchemaTests(unittest.TestCase):
                                      bus_reconnect_timeout=1, axis_restart_timeout=1)
             motion = SimpleNamespace(csp_interpolation_mode=4, initial_motion_mode="pp")
             state = initial_server_state(server, motion, True, 1, runtime.device_manager.axes, [0], server_session=session)
-            for name, data in (("system/axis/status", axis_status_message(runtime, state, 0)),
-                               ("system/axes/status", axes_status_message(runtime, state))):
-                api_contracts().response_validator(name).validate(success_response(ResponseContext(name), status_data(data)))
-            api_contracts().feedback_validator().validate(system_feedback_message(runtime, state))
+            for name, message in (
+                ("system/axis/status", axis_status_message(runtime, state, 0)),
+                ("system/axes/status", axes_status_message(runtime, state)),
+                ("system/feedback", system_feedback_message(runtime, state)),
+            ):
+                with self.subTest(name=name):
+                    if name == "system/feedback":
+                        validator = api_contracts().feedback_validator()
+                        payload = data = message
+                    else:
+                        validator = api_contracts().response_validator(name)
+                        payload = success_response(ResponseContext(name), status_data(message))
+                        data = payload["data"]
+                    validator.validate(payload)
+                    self.assertNotIn("standstill", data)
+                    scalar = name == "system/axis/status"
+                    self.assertEqual(data.pop("motion_idle"), False if scalar else [False])
+                    self.assertFalse(validator.is_valid(payload))
+                    for invalid in ((0, [True]) if scalar else (True, [0])):
+                        data["motion_idle"] = invalid
+                        self.assertFalse(validator.is_valid(payload))
+
+            control = status_data(axes_status_message(runtime, state, include_motion_idle=False))
+            self.assertNotIn("motion_idle", control)
+            for scope in ("axis", "axes"):
+                for command in ("enable", "disable"):
+                    name = f"system/{scope}/{command}"
+                    response = success_response(ResponseContext(name), control)
+                    api_contracts().response_validator(name).validate(response)
         finally:
             runtime.close()
 

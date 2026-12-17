@@ -4,6 +4,15 @@
 날짜는 기본적으로 Git commit 날짜를 기준으로 정리했고, 아직 commit되지 않은 작업은 현재 작업일 기준으로 별도 기록한다.
 미완료 기능과 기술 부채는 [Remaining Tasks](remaining_tasks.md)에서 별도로 관리한다.
 
+## 2026-12-17
+
+### TD-059 축별 motion_idle 상태 제공 완료
+
+- `system/feedback`과 `system/axes/status`에 축 순서대로 정렬한 boolean 배열을,
+  `system/axis/status`에 단일 boolean을 추가했다. TD-055 접수 판정과 공유하며 Enable·Disable 응답은 유지한다.
+- [TD-059](tasks/td/TD-059-axis-motion-idle.md)에 축별 상태와 PDO 유효성 검증 결과를 기록했다.
+  Windows 단위·Mock TCP 회귀 330건 통과. 주기 Feedback을 포함한 API 문서 검사 오류 0건.
+
 ## 2026-12-16
 
 ### TD-059 축별 motion_idle 상태 제공 등록

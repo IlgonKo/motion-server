@@ -68,6 +68,7 @@ PYSOEM_DC_ENABLED=0
                         for axis in (0, 1):
                             request("system/axis/jog_start", axis=axis, direction=direction, speed="fast")
                         time.sleep(.25)
+                        self.assertEqual(request("system/axes/status")["motion_idle"], [False, False])
                         began = time.monotonic()
                         with concurrent.futures.ThreadPoolExecutor(2) as executor:
                             pending = [executor.submit(owner.request, {
@@ -90,6 +91,7 @@ PYSOEM_DC_ENABLED=0
                             value = request("system/axis/status", axis=axis)
                             self.assertFalse(value["statusword"] & 256, value)
                             self.assertEqual(value["motion_mode"], "pp", value)
+                            self.assertTrue(value["motion_idle"], value)
                         self.assertEqual(request("system/authority/status")["owner"], owner_id)
                     self.assertGreater(min(stop_times), .2)
                     self.assertTrue(owner.is_connected and observer.is_connected)

@@ -3,6 +3,8 @@ from types import SimpleNamespace
 
 from motion_server.app.standstill import StandstillFeedback
 from motion_server.control.motion_admission import (
+    axis_motion_idle,
+    cancel_motion_operations,
     require_motion_idle,
     reserve_motion,
     update_motion_reservations,
@@ -52,6 +54,7 @@ class AxisStandstillAdmissionTest(unittest.TestCase):
 
     def assert_held(self):
         update_motion_reservations(self.runtime, self.state)
+        self.assertFalse(axis_motion_idle(self.runtime, self.state, 0))
         with self.assertRaises(OperationConflictException):
             require_motion_idle(self.runtime, self.state, [0], "test")
 
@@ -64,8 +67,32 @@ class AxisStandstillAdmissionTest(unittest.TestCase):
         self.sample(bits=reached, elapsed=.024999)
         self.assert_held()
         self.sample(bits=reached, elapsed=.000001)
+        # A read must not release a reservation even when the feedback qualifies.
+        self.assertFalse(axis_motion_idle(self.runtime, self.state, 0))
         update_motion_reservations(self.runtime, self.state)
+        self.assertTrue(axis_motion_idle(self.runtime, self.state, 0))
         require_motion_idle(self.runtime, self.state, [0], "test")
+
+    def test_stop_and_invalid_feedback_require_a_new_idle_window(self):
+        self.window()
+        self.assertTrue(axis_motion_idle(self.runtime, self.state, 0))
+        cancel_motion_operations(self.runtime, self.state, [0], "stop", reserve_stop=True)
+        for _ in range(5):
+            self.sample()
+            self.assert_held()
+        self.sample()
+        update_motion_reservations(self.runtime, self.state)
+        self.assertTrue(axis_motion_idle(self.runtime, self.state, 0))
+        self.runtime.pdo_feedback_valid = False
+        self.assertFalse(axis_motion_idle(self.runtime, self.state, 0))
+        self.standstill.invalidate(self.cycle)
+        self.runtime.pdo_feedback_valid = True
+        self.sample()
+        self.assertFalse(axis_motion_idle(self.runtime, self.state, 0))
+        self.window()
+        self.assertTrue(axis_motion_idle(self.runtime, self.state, 0))
+        self.now += .060
+        self.assertFalse(axis_motion_idle(self.runtime, self.state, 0))
 
     def test_50ms_still_requires_three_distinct_samples(self):
         self.sample()
@@ -154,4 +181,5 @@ class AxisStandstillAdmissionTest(unittest.TestCase):
         self.runtime.trajectory_generators = [trajectory]
         self.assert_held()
         trajectory.command_position = 100.0
+        self.assertTrue(axis_motion_idle(self.runtime, self.state, 0))
         require_motion_idle(self.runtime, self.state, [0], "test")

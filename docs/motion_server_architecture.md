@@ -181,6 +181,10 @@ authority/*    command authority 대상
 
 현재 Basic mode 기준 주기 feedback은 전체 시스템 값이므로 `system/feedback`을 사용한다. 특정 축의 full snapshot은 `system/axis/status`를 사용한다.
 
+`system/feedback`, `system/axis/status`, `system/axes/status`의 `motion_idle`은
+`control/motion_admission.py`의 공통 정지·운전 판정을 읽는다. PDO 관측과 운전 예약 해제는 기존 주기 처리에서만 수행하며
+상태 조회는 이를 변경하지 않는다. 명령별 제어권과 운전 조건은 접수 시점에 검사한다.
+
 ## Logging
 
 서버 로그는 목적별로 나누어 켜고 끈다.

@@ -78,6 +78,8 @@ class PvVelocityUpdateTcpTest(unittest.TestCase):
             status = success(viewer, "system/axes/status")
             for axis, speed in zip(axes, velocities):
                 self.assertAlmostEqual(status["command_velocities"][axis], speed)
+                if speed:
+                    self.assertFalse(status["motion_idle"][axis])
 
         success(owner, "system/authority/request")
         success(owner, "system/axes/enable", axes=axes)

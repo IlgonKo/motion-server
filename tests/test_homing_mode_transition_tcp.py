@@ -95,6 +95,7 @@ PYSOEM_DC_ENABLED=0
                         self.assertFalse(pending.done(), "status blocked behind Home")
                         axis_status = observer.request({"cmd": "system/axis/status", "axis": 0})
                         self.assertEqual(axis_status["data"]["homing"]["state"], "starting")
+                        self.assertFalse(axis_status["data"]["motion_idle"])
                         api_contracts().response_validator("system/axis/status").validate(axis_status)
                         # Discard queued feedback and require a fresh message during the wait.
                         while True:
@@ -104,6 +105,7 @@ PYSOEM_DC_ENABLED=0
                                 break
                         feedback = observer.get_feedback(timeout=.3)
                         self.assertEqual(feedback["type"], "system/feedback")
+                        self.assertEqual(feedback["motion_idle"], [False])
                         self.assertFalse(pending.done(), "feedback blocked behind Home")
                         if stop_during_wait:
                             request("system/axis/stop", axis=0)

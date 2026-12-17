@@ -26,7 +26,7 @@ from device.cmmt.non_pdo_configuration import CMMT_NON_PDO_CONFIGURATIONS
 from motion_server.app.cycle import exchange
 from motion_server.app.startup import create_axis_runtime, refresh_axis_parameter_cache
 from motion_server.control.setpoint_output import command_profile_velocities
-from motion_server.control.motion_admission import require_motion_idle, update_motion_reservations
+from motion_server.control.motion_admission import axis_motion_idle, require_motion_idle, update_motion_reservations
 from motion_server.failure import (
     InvalidStateException, LimitViolationException, OperationConflictException, OperationTimeoutException,
 )
@@ -72,6 +72,9 @@ class VelocityCommandContractTest(unittest.TestCase):
                     self.assertIsNone(pending.poll())
                     self.finish_command(runtime, pending)
                     self.assertEqual(list(runtime.pdo_feedback_target_velocities), vector)
+                    for axis, velocity in enumerate(vector):
+                        if velocity:
+                            self.assertFalse(axis_motion_idle(runtime, state, axis))
 
     def test_move_vel_rejects_pp_until_explicit_mode_change_is_confirmed(self):
         runtime, state = self._runtime_state(pv_axes=())

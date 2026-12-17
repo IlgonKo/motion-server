@@ -18,11 +18,25 @@ class MotionReservation:
     pp_acknowledged: bool = False
 
 
-def require_motion_idle(runtime, state, axes, command):
+def _motion_idle_blocker(runtime, state, axes):
+    # An active axis takes precedence over missing standstill on another axis.
     if any(_motion_active(runtime, state, axis) for axis in axes):
-        raise OperationConflictException(command, "axis_motion_active")
+        return "axis_motion_active"
     if not runtime.pdo_feedback_valid or any(not runtime.standstill.confirmed(axis) for axis in axes):
-        raise InvalidStateException(command, "axis_standstill_unconfirmed")
+        return "axis_standstill_unconfirmed"
+    return None
+
+
+def axis_motion_idle(runtime, state, axis):
+    return _motion_idle_blocker(runtime, state, (axis,)) is None
+
+
+def require_motion_idle(runtime, state, axes, command):
+    blocker = _motion_idle_blocker(runtime, state, axes)
+    if blocker == "axis_motion_active":
+        raise OperationConflictException(command, blocker)
+    if blocker is not None:
+        raise InvalidStateException(command, blocker)
 
 
 def require_pv_velocity_admission(runtime, state, axes, command):

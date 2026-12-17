@@ -200,6 +200,9 @@
             "type": "integer"
           }
         },
+        "motion_idle": {
+          "$ref": "axis.json#/$defs/axes_motion_idle"
+        },
         "mode_displays": {
           "type": "array",
           "items": {
@@ -233,6 +236,7 @@
         "actual_positions",
         "actual_velocities",
         "statuswords",
+        "motion_idle",
         "mode_displays",
         "command_authority"
       ],

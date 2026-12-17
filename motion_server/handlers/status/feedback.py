@@ -4,6 +4,7 @@ from motion_server.control.axis_units import (
     axis_motion_drive_to_api,
     axis_position_drive_to_api,
 )
+from motion_server.handlers.status.axis_status import axes_motion_idle
 from motion_server.handlers.status.server_health import (
     process_data_is_valid,
     server_health_snapshot,
@@ -31,6 +32,7 @@ def system_feedback_message(runtime, state, client_id=None):
             int(slave.txpdo.statusword)
             for slave in _slaves(runtime)
         ],
+        "motion_idle": axes_motion_idle(runtime, state),
         "mode_displays": [
             int(slave.txpdo.mode_of_operation_display)
             for slave in _slaves(runtime)

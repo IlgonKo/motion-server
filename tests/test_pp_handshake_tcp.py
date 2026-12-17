@@ -58,6 +58,7 @@ class ObservedClient(MotionServerClient):
         self.connections = 0
         self.beats = []
         self.responses = []
+        self.idle_samples = []
         super().__init__("127.0.0.1", port, request_timeout=3)
 
     def _connect(self):
@@ -67,6 +68,8 @@ class ObservedClient(MotionServerClient):
     def _route_message(self, message):
         if message.get("type") == "system/heartbeat":
             self.beats.append(time.monotonic())
+        elif message.get("type") == "system/feedback":
+            self.idle_samples.append(message["motion_idle"])
         elif message.get("request_id"):
             self.responses.append(message["request_id"])
         super()._route_message(message)
@@ -136,18 +139,26 @@ MOTION_SERVER_STATUS_LOGS=1
 
         request("system/authority/request")
         owner_id = request("system/authority/status")["owner"]
-        request("system/axes/enable", axes=[0, 1])
+        self.assertNotIn("motion_idle", request("system/axes/enable", axes=[0, 1]))
         time.sleep(.14)
-        request("system/axis/move_abs", axis=0, position=1.0, profile_velocity=20)
+        self.assertEqual(request("system/axes/status")["motion_idle"], [True, True])
+        # Leave several feedback periods between PP acceptance and arrival.
+        sample_start = len(observer.idle_samples)
+        request("system/axis/move_abs", axis=0, position=1.0, profile_velocity=2)
+        self.assertEqual(request("system/axes/status")["motion_idle"], [False, True])
+        self.assertFalse(request("system/axis/status", axis=0)["motion_idle"])
+        self.assertTrue(request("system/axis/status", axis=1)["motion_idle"])
         end = time.monotonic() + 3
         while time.monotonic() < end:
             status = request("system/axis/status", axis=0)
-            if abs(status["actual_position"] - 1.0) < .05 and status["actual_velocity"] == 0:
+            if (abs(status["actual_position"] - 1.0) < .05 and status["actual_velocity"] == 0
+                    and status["motion_idle"]):
                 break
             time.sleep(.025)
         else:
             self.fail("single-axis PP did not reach its target")
-        time.sleep(.14)
+        self.assertIn([False, True], observer.idle_samples[sample_start:])
+        self.assertEqual(request("system/axes/status")["motion_idle"], [True, True])
         measurements = []
         self.request_ids = {}
         with concurrent.futures.ThreadPoolExecutor(1) as executor:
@@ -175,6 +186,7 @@ MOTION_SERVER_STATUS_LOGS=1
                     self.assertEqual(data["result"], "success")
                     query_times.append(time.monotonic() - before)
                     if name == "delayed" and not overlap_checked and time.monotonic() - started > .10:
+                        self.assertEqual(request("system/axes/status")["motion_idle"], [False, False])
                         reply = owner.request({"cmd": "system/axis/move_abs", "axis": 0,
                                                "position": 8.0, "profile_velocity": 5})
                         self.assertEqual(reply["failure"]["code"], "OPERATION_CONFLICT", reply)

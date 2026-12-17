@@ -1137,8 +1137,9 @@ Tech Debt 상태 값은 `open`, `in_progress`, `complete`를 사용한다.
 
 ### TD-059 축별 motion_idle 상태 제공
 
-- 상태: `open`
+- 상태: `complete`
 - 우선순위: 보통
+- 진행: 2026-12-17 Windows 단위·Mock TCP 회귀 330건 통과. 세 응답의 축별 값과 순서 및 기존 명령 접수 규칙을 확인했다.
 - 관련 작업: DEC-009, DEC-033, DEC-042, TD-055, TD-057
 - 요약: 클라이언트가 서버의 정지·운전 상태 판정을 확인할 수 있도록 `motion_idle`을 제공한다.
 - 완료 조건:

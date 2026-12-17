@@ -253,7 +253,7 @@ def enable(message, runtime, state, client):
         raise OperationConflictException(command, "axis_transition_active")
     return await_axis_control(
         runtime, state, axes, command, "enable",
-        lambda _: status_data(axes_status_message(runtime, state, client["id"])),
+        lambda _: status_data(axes_status_message(runtime, state, client["id"], include_motion_idle=False)),
     )
 
 
@@ -293,7 +293,7 @@ def disable(message, runtime, state, client):
     confirmed_axes = result.succeeded if isinstance(result, PartialFailure) else axes
     return await_axis_control(
         runtime, state, confirmed_axes, command, "disable",
-        lambda _: status_data(axes_status_message(runtime, state, client["id"])),
+        lambda _: status_data(axes_status_message(runtime, state, client["id"], include_motion_idle=False)),
         failures,
     )
 
