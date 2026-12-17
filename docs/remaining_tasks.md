@@ -1134,3 +1134,15 @@ Tech Debt 상태 값은 `open`, `in_progress`, `complete`를 사용한다.
   - 읽기 재시도는 최초 기한 내로 제한하고, 전달 여부가 불확실한 쓰기의 중복 전송과 늦은 응답의 오인 처리를 방지한다.
   - Windows PySOEM의 송수신 기능을 확인하고, Linux에서 시나리오별 최소 10,000 PDO 주기를 측정해 주기 오차·WKC·연결 유지 기준을 검증한다.
 - 상세: [TD-058 기술 명세](tasks/td/TD-058-nonblocking-ethercat-sdo.md)
+
+### TD-059 축별 motion_idle 상태 제공
+
+- 상태: `open`
+- 우선순위: 보통
+- 관련 작업: DEC-009, DEC-033, DEC-042, TD-055, TD-057
+- 요약: 클라이언트가 서버의 정지·운전 상태 판정을 확인할 수 있도록 `motion_idle`을 제공한다.
+- 완료 조건:
+  - `system/feedback`과 `system/axes/status`에는 축별 boolean 배열, `system/axis/status`에는 단일 boolean을 제공한다.
+  - 정지 확인·운전 예약·PDO 무효 및 복구 상황에서 세 응답과 내부 판정의 일치 여부를 검증한다.
+  - 기존 명령 접수 규칙을 유지하고 API Schema와 문서를 갱신한다.
+- 상세: [TD-059 기술 명세](tasks/td/TD-059-axis-motion-idle.md)
