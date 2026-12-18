@@ -6,6 +6,7 @@ from datetime import datetime, timezone
 
 from configuration.models import CmmtDeviceConfig
 from motion_server.handlers.command.homing import update_homing_state
+from motion_server.app.axis_parameters import STARTUP_SOFTWARE_LIMITS
 from motion_server.app.cyclic_sdo import CyclicSdoScheduler
 from motion_server.app.cycle import CycleStats, exchange, wait_until_cycle_time
 from motion_server.app.listener import open_listener
@@ -612,13 +613,7 @@ def build_initialized_server_state(
         axis_count_value,
         "Panel SDO read pending",
     )
-    default_software_position_limits = [
-        [-1000000, 1000000] for _ in range(axis_count_value)
-    ]
-    software_position_limits = startup_sdo.get(
-        "software_position_limits",
-        None,
-    ) or default_software_position_limits
+    software_position_limits = startup_sdo.get("software_position_limits") or [None] * axis_count_value
     profile_settings = startup_sdo.get("profile_settings")
     read_motion_limits_state = startup_sdo.get("motion_limits")
     user_position_units = startup_sdo.get("user_position_units")
@@ -632,6 +627,10 @@ def build_initialized_server_state(
     )
     axis_metadata = runtime.device_manager.axes.unit_metadata()
     for axis_index in range(axis_count_value):
+        if software_position_limits[axis_index] is None:
+            runtime.axis_parameters.update_software_limits(
+                axis_index, STARTUP_SOFTWARE_LIMITS, source="startup_fallback",
+            )
         runtime.axis_parameters.update_axis(
             axis_index,
             user_position_unit=user_position_units[axis_index],
@@ -672,7 +671,6 @@ def build_initialized_server_state(
         axis_count_value,
         runtime.device_manager.axes,
         positions,
-        software_position_limits,
         profile_settings=profile_settings,
         motion_limits=read_motion_limits_state,
         user_position_units=user_position_units,

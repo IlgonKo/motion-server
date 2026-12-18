@@ -318,7 +318,7 @@ def read_axis_software_position_limits(runtime):
                 f"axis={axis_index} object=0x607D:01-02 error={exc}",
                 flush=True,
             )
-            values = [-1000000, 1000000]
+            values = None
         limits.append(values)
     return limits
 

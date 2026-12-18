@@ -1,3 +1,4 @@
+from motion_server.app.axis_parameters import is_software_limit, software_limit_job_key
 from motion_server.app.cyclic_sdo import SdoDelay, sdo_call, submit_sdo
 from motion_server.device_manager.profile_access import axis_device_profile
 from motion_server.api.decoder import public_command_name
@@ -118,21 +119,27 @@ def _read_axis_parameter(message, runtime):
     axis, index, subindex, data_type, length = parse_sdo_request(message, runtime)
     return submit_sdo(
         runtime, _read_axis_parameter_steps(message, runtime, axis, index, subindex, data_type, length),
-        key=None,
+        key=software_limit_job_key(axis) if is_software_limit(index, subindex) else None,
     )
 
 
 def _read_axis_parameter_steps(message, runtime, axis, index, subindex, data_type, length):
     value = yield sdo_call(read_sdo_value, runtime.sdo, axis, index, subindex, data_type, length, retryable=True)
-    update_runtime_parameter_cache(
-        runtime,
-        RuntimeParameterAddress(
-            "axis", axis, "ethercat_od", index=index, subindex=subindex,
-        ),
-        value,
-        data_type=data_type,
-        access=READ_WRITE_ACCESS,
-    )
+    if is_software_limit(index, subindex):
+        # The OD is signed even when the caller requests its raw unsigned bits.
+        if data_type in ("int32", "uint32", "udint"):
+            signed = value - (1 << 32) if value >= (1 << 31) else value
+            runtime.axis_parameters.update_software_limit(axis, subindex, signed)
+    else:
+        update_runtime_parameter_cache(
+            runtime,
+            RuntimeParameterAddress(
+                "axis", axis, "ethercat_od", index=index, subindex=subindex,
+            ),
+            value,
+            data_type=data_type,
+            access=READ_WRITE_ACCESS,
+        )
     data = _parameter_data("axis", axis, index, subindex, data_type, value)
     data["length"] = length
     return data
@@ -142,25 +149,33 @@ def _write_axis_parameter(message, runtime, client=None):
     axis, index, subindex, data_type, _length = parse_sdo_request(message, runtime)
     return submit_sdo(
         runtime, _write_axis_parameter_steps(message, runtime, axis, index, subindex, data_type, _length),
-        key=None, owner=client.get("id") if client else None,
+        key=software_limit_job_key(axis) if is_software_limit(index, subindex) else None,
+        owner=client.get("id") if client else None,
     )
 
 
 def _write_axis_parameter_steps(message, runtime, axis, index, subindex, data_type, _length):
     value = required_sdo_write_value(message)
+    limit = is_software_limit(index, subindex)
+    if limit:
+        runtime.axis_parameters.invalidate_software_limit(axis, subindex)
     written = yield sdo_call(
         write_sdo_value, runtime.sdo, axis, index, subindex, data_type, value,
     )
-    update_runtime_parameter_cache(
-        runtime,
-        RuntimeParameterAddress(
-            "axis", axis, "ethercat_od", index=index, subindex=subindex,
-        ),
-        written,
-        data_type=data_type,
-        access=READ_WRITE_ACCESS,
-        source="device_write",
-    )
+    if limit:
+        confirmed = yield sdo_call(runtime.sdo.read_int32, axis, index, subindex, retryable=True)
+        runtime.axis_parameters.update_software_limit(axis, subindex, confirmed)
+    else:
+        update_runtime_parameter_cache(
+            runtime,
+            RuntimeParameterAddress(
+                "axis", axis, "ethercat_od", index=index, subindex=subindex,
+            ),
+            written,
+            data_type=data_type,
+            access=READ_WRITE_ACCESS,
+            source="device_write",
+        )
     return _parameter_data("axis", axis, index, subindex, data_type, written)
 
 

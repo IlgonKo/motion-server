@@ -1,3 +1,4 @@
+from motion_server.app.axis_parameters import software_limit_job_key
 from motion_server.device_manager.profile_access import axis_device_profile
 from motion_server.control.axis_units import (
     axis_motion_api_to_drive,
@@ -5,7 +6,6 @@ from motion_server.control.axis_units import (
 )
 from motion_server.control.axis_operations import (
     actual_positions,
-    axis_count,
     disabled_operation_axes,
     faulted_axes,
     hold_faulted_axes,
@@ -24,7 +24,7 @@ from motion_server.api import (
     require_uint32,
     selected_axes,
 )
-from motion_server.failure import InvalidStateException, OperationConflictException
+from motion_server.failure import InvalidStateException, LimitViolationException, OperationConflictException
 
 
 def unreferenced_axes(runtime, axes):
@@ -34,6 +34,21 @@ def unreferenced_axes(runtime, axes):
         if not int(runtime.slaves[axis_index].txpdo.statusword)
         & axis_device_profile(runtime, axis_index).HOMING_REFERENCED_MASK
     ]
+
+
+def require_pp_position_limits(runtime, axes, positions, command):
+    scheduler = getattr(runtime, "cyclic_sdo", None)
+    for axis in axes:
+        if scheduler is not None and scheduler.has_pending_write(software_limit_job_key(axis)):
+            raise OperationConflictException(command, "software_position_limits_pending")
+        limits = runtime.axis_parameters.software_limits_for_axis(axis)
+        if limits is None or limits[0] > limits[1]:
+            raise InvalidStateException(command, "software_position_limits_unconfirmed")
+        lower, upper = limits
+        if not lower <= positions[axis] <= upper:
+            raise LimitViolationException(
+                f"axis {axis} target_position", positions[axis], minimum=lower, maximum=upper,
+            )
 
 
 def command_position_axes(message, runtime, state, axes, positions, client):
@@ -62,10 +77,13 @@ def command_position_axes(message, runtime, state, axes, positions, client):
             code = axis_device_profile(runtime, axis).PROFILE_POSITION_MODE
             if int(slave.txpdo.mode_of_operation_display) != code or int(slave.rxpdo.mode_of_operation) != code:
                 raise InvalidStateException(command, "pp_mode_unconfirmed")
+        require_pp_position_limits(runtime, pp_axes, positions, command)
 
     velocities = move_profile_velocity_values(message, runtime, state, axes)
 
     def apply_pp():
+        # A direct OD read may have refreshed the limits during the initial ACK clear.
+        require_pp_position_limits(runtime, pp_axes, positions, command)
         apply_move_profile_velocity(runtime, velocities, pp_axes)
         for axis in pp_axes:
             state["target_positions"][axis] = positions[axis]
@@ -121,14 +139,6 @@ def axis_positions_from_message(message, runtime, state, command):
     else:
         raise ValueError(f"{command} requires positions or position")
 
-    if len(values) == axis_count(runtime) and len(axes) == axis_count(runtime):
-        return [
-            require_int32(
-                axis_position_api_to_drive(state, axis_index, value),
-                f"axis {axis_index} target_position",
-            )
-            for axis_index, value in enumerate(values)
-        ]
     if len(values) != len(axes):
         raise ValueError(
             f"{command} value count must match selected axes. "

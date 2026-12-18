@@ -37,11 +37,15 @@ CMMT Axis OD readback
 AxisParameterValues
 ├─ user_position_unit
 ├─ converting_unit_exponents
-├─ software_position_limits
 ├─ profile_settings
 ├─ motion_limits
 └─ axis_metadata
 ```
+
+[TD-060](TD-060-pp-software-position-limit.md)부터 Software Position Limit은 공통 캐시의
+`axis.<번호>.ethercat_od.0x607D.0x01`과 `axis.<번호>.ethercat_od.0x607D.0x02`에 각각 한 번만 저장한다.
+`AxisParameterRuntimeCache.software_position_limits`는 이 두 값으로 조회할 때마다 구성한다.
+전용 설정과 직접 OD 쓰기 후 Readback, 기동·복구, 직접 정수 읽기에서 같은 항목을 갱신한다.
 
 기존 축별 projection field는 그대로 남아 있으므로 기존 MotionController/status 경로를 크게
 흔들지 않는다. 다만 같은 값이 공통 cache에도 다음과 같은 address/definition/value 구조로
@@ -175,7 +179,7 @@ definition의 access는 기본 `rw`로 등록한다. 실제 접근 가능 여부
 
 ## 현재 구조의 한계
 
-- Axis cache는 아직 기존 projection field와 공통 cache를 동시에 유지한다.
+- Software Position Limit을 제외한 축 설정에는 기존 projection field와 공통 cache를 동시에 유지하는 항목이 있다.
 - `motion_limits`, `profile_settings`는 아직 개별 OD 단위가 아니라 projection 묶음 단위로 cache된다.
 - CPX/AP/IOL은 성공한 직접 read/write 결과를 cache에 남기지만, startup에서 자동으로 모든 parameter를
   scan하지는 않는다.

@@ -32,7 +32,6 @@ def initial_server_state(
     axis_count_value,
     axis_devices,
     positions,
-    software_position_limits=None,
     profile_settings=None,
     motion_limits=None,
     user_position_units=None,

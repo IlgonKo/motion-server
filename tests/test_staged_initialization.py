@@ -3,6 +3,7 @@ from datetime import datetime, timezone
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
+from configuration.models import StandstillConfig
 from motion_server.app.initialization import (
     INITIALIZATION_CAUSE_DEFINITIONS,
     InitializationCause,
@@ -111,6 +112,7 @@ class RuntimeFactoryCleanupTest(unittest.TestCase):
             csp_velocity_offset=False,
             csp_profile=SimpleNamespace(value="quintic"),
             initial_motion_mode="pp",
+            standstill=StandstillConfig(),
         )
         logging_config = SimpleNamespace(
             csp_command_step=SimpleNamespace(

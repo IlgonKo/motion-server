@@ -95,7 +95,7 @@ def axis_status_message(runtime, state, axis_index, client_id=None):
         ),
         "software_position_limits": [
             axis_position_drive_to_api(state, axis_index, value)
-            for value in parameters.software_position_limits[axis_index]
+            for value in parameters.software_limits_for_axis(axis_index, require_valid=False)
         ],
         "axis_metadata": axis_list_value(axis_metadata, axis_index, {}),
         "user_position_unit": axis_list_value(

@@ -553,6 +553,12 @@ Stop·Disable·Drive Fault·권한 상실·연결 종료·Bus 복구 이후에�
 PP의 `move_abs`·`move_rel` Success는 드라이브의 새 목표 접수 확인을 뜻한다.
 목표 도달은 기존 Feedback을 사용한다.
 
+PP는 접수 전에 최종 목표 위치를 축별 Software Position Limit과 비교한다.
+상대 이동은 현재 위치에 이동량을 더한 값을 검사한다. 하한과 상한은 허용한다.
+한 축이라도 범위를 벗어나면 요청 전체가 `LIMIT_VIOLATION`으로 실패하며 다른 축도 이동을 시작하지 않는다.
+`failure.details.field`에는 축 번호와 `target_position`이, `value`·`minimum`·`maximum`에는
+해당 축의 목표·하한·상한이 드라이브 단위(count)로 담긴다.
+
 속도 이동 전 모드 전환을 요청하고 Success를 기다린다.
 
 ```json
@@ -635,6 +641,16 @@ Software position limits:
 }
 ```
 
+축 상태 조회와 PP는 서버가 보관한 `0x607D:01` 하한과 `0x607D:02` 상한을 함께 사용한다.
+기동 시 두 값을 읽지 못하면 기존 대체 범위인 **±1,000,000 count**를 적용하고 해당 범위에서 PP를 허용한다.
+이 범위는 실제 장치의 한계와 다를 수 있다. 외부 도구에서 값을 바꿨다면 두 항목을
+`system/axis/param_read`로 각각 `int32`로 읽어 갱신한다. 이동 요청마다 장치를 다시 읽지 않는다.
+
+같은 축의 한계 변경과 PP 접수 확인이 겹치면 나중 요청은 `OPERATION_CONFLICT`로 실패한다.
+쓰기 결과를 확인하지 못한 경우 상태 조회에는 마지막 값이 남을 수 있다. 값이 확인되지 않았거나
+하한이 상한보다 크면 해당 축을 포함한 PP 요청은 `INVALID_STATE`로 실패한다.
+두 한계를 정상적으로 다시 읽거나 설정한 후 재시도한다.
+
 Parameter read/write/save:
 
 ```json
@@ -716,6 +732,9 @@ Examples:
 ```
 
 다축 절대 위치 이동:
+
+`positions`와 `distances`는 요청의 `axes` 순서에 맞춘다. 예를 들어 `axes=[1, 0]`이면
+첫 번째 값은 축 1에, 두 번째 값은 축 0에 적용된다.
 
 ```json
 {

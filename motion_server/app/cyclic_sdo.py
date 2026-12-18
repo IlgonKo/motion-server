@@ -95,6 +95,9 @@ class CyclicSdoScheduler:
             self.key_jobs.setdefault(key, deque()).append(job)
         return DeferredResponse(job.poll, job.cancel_request)
 
+    def has_pending_write(self, key):
+        return any(job.owner is not None and not job.done for job in self.key_jobs.get(key, ()))
+
     def cancel_all(self):
         for job in self.jobs:
             job.cancel()

@@ -1,3 +1,4 @@
+from motion_server.app.axis_parameters import software_limit_job_key
 from motion_server.app.cyclic_sdo import sdo_call, submit_sdo
 from motion_server.control.axis_units import (
     axis_motion_api_to_drive,
@@ -422,7 +423,7 @@ def write_profile_settings_with_pdo_velocity(
 def set_software_position_limits(message, runtime, state, client):
     return submit_sdo(
         runtime, set_software_position_limits_steps(message, runtime, state, client),
-        key="axis_settings", owner=client.get("id") if client else None,
+        key=software_limit_job_key(message["axis"]), owner=client.get("id") if client else None,
     )
 
 
@@ -431,34 +432,16 @@ def set_software_position_limits_steps(message, runtime, state, client):
     try:
         axes = selected_axes(message, runtime, command)
         for axis_index in axes:
-            current_limits = list(
-                runtime.axis_parameters.software_position_limits[axis_index]
-            )
-            negative_limit_api = float(
-                message.get(
-                    "negative_limit",
-                    message.get(
-                        "negative_software_position_limit",
-                        axis_position_drive_to_api(
-                            state,
-                            axis_index,
-                            current_limits[0],
-                        ),
-                    ),
+            profile = axis_device_profile(runtime, axis_index)
+            current_limits = runtime.axis_parameters.software_limits_for_axis(axis_index)
+            if current_limits is None and not {"negative_limit", "positive_limit"} <= message.keys():
+                current_limits = yield from profile.read_software_position_limits_steps(
+                    runtime, axis_index,
                 )
-            )
-            positive_limit_api = float(
-                message.get(
-                    "positive_limit",
-                    message.get(
-                        "positive_software_position_limit",
-                        axis_position_drive_to_api(
-                            state,
-                            axis_index,
-                            current_limits[1],
-                        ),
-                    ),
-                )
+            negative_limit_api, positive_limit_api = (
+                float(message[field]) if field in message else
+                axis_position_drive_to_api(state, axis_index, current_limits[i])
+                for i, field in enumerate(("negative_limit", "positive_limit"))
             )
             negative_limit = int(round(axis_position_api_to_drive(
                 state,
@@ -476,8 +459,11 @@ def set_software_position_limits_steps(message, runtime, state, client):
                     f"positive limit. axis={axis_index} "
                     f"negative={negative_limit} positive={positive_limit}"
                 )
-            profile = axis_device_profile(runtime, axis_index)
             write_error = None
+            runtime.axis_parameters.invalidate_axis(
+                axis_index, "Software limit write awaiting readback",
+                fields=("software_position_limits",),
+            )
             try:
                 yield from profile.write_software_position_limits_steps(
                     runtime,

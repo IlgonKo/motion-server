@@ -1,3 +1,5 @@
+from motion_server.app.axis_parameters import is_software_limit
+from motion_server.control.pp_handshake import PpHandshake
 from motion_server.failure import InvalidRequestException, UnsupportedOperationException
 from motion_server.handlers.command.homing import start_homing
 from motion_server.handlers.command.io_output_write import output_write
@@ -188,6 +190,14 @@ def handle_command(command_name, message, runtime, state, client):
             0x6040, 0x6060, 0x607A, 0x6081, 0x60FF,
         }:
             if any(axis in pending_motion for axis in selected_axes(message, runtime, command_name)):
+                raise OperationConflictException(command_name, "axis_motion_pending")
+        elif command_name == "system/axis/software_position_limits" or (
+            command_name == "system/axis/param_write"
+            and is_software_limit(message.get("index"), message.get("subindex"))
+        ):
+            axis = message.get("axis")
+            operation = pending_motion.get(axis)
+            if isinstance(operation, PpHandshake) and axis in operation.pp_axes:
                 raise OperationConflictException(command_name, "axis_motion_pending")
     if command_name == "system/axis/jog_start":
         axes = selected_axes(message, runtime, command_name)

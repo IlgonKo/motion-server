@@ -131,6 +131,29 @@ MOTION_SERVER_STATUS_LOGS=1
                 self.assertIsNotNone(missing["axis_feedback"]["0"]["first_rise"])
                 self.assertIsNone(missing["axis_feedback"]["1"]["first_rise"])
 
+    def check_software_limits(self, owner, request):
+        initial = request("system/axes/status")["software_position_limits"]
+        for axis in (0, 1):
+            request("system/axis/software_position_limits", axis=axis, negative_limit=-4, positive_limit=100)
+        request("system/axis/param_write", axis=1, index=0x607D, subindex=2, data_type="int32", value=80000)
+        before = request("system/axes/status")
+        self.assertAlmostEqual(before["software_position_limits"][3], 80)
+        for command, targets, axis in (
+            ("move_abs", {"positions": [110, 110]}, 0),
+            ("move_abs", {"positions": [90, 90]}, 1),
+            ("move_rel", {"distances": [1, -4.001]}, 1),
+        ):
+            reply = owner.request(dict(cmd=f"system/axes/{command}", axes=[0, 1], profile_velocity=20, **targets))
+            self.assertEqual(reply["failure"]["code"], "LIMIT_VIOLATION", reply)
+            self.assertEqual(reply["failure"]["details"]["field"], f"axis {axis} target_position")
+            after = request("system/axes/status")
+            self.assertEqual(owner.responses.count(reply["request_id"]), 1)
+            for field in ("actual_positions", "target_positions", "profile_settings", "motion_idle"):
+                self.assertEqual(after[field], before[field])
+        for axis in (0, 1):
+            request("system/axis/software_position_limits", axis=axis,
+                    negative_limit=initial[2 * axis], positive_limit=initial[2 * axis + 1])
+
     def execute_scenarios(self, folder, owner, observer):
         def request(command, **params):
             reply = owner.request(dict(cmd=command, **params))
@@ -142,6 +165,7 @@ MOTION_SERVER_STATUS_LOGS=1
         self.assertNotIn("motion_idle", request("system/axes/enable", axes=[0, 1]))
         time.sleep(.14)
         self.assertEqual(request("system/axes/status")["motion_idle"], [True, True])
+        self.check_software_limits(owner, request)
         # Leave several feedback periods between PP acceptance and arrival.
         sample_start = len(observer.idle_samples)
         request("system/axis/move_abs", axis=0, position=1.0, profile_velocity=2)
