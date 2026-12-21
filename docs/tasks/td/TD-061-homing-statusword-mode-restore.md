@@ -1,8 +1,9 @@
 # TD-061 Homing 종료 및 이전 모드 복원 기준을 드라이브 상태로 판단
 
 - 등록일: 2026-12-21
-- 상태: `in_progress`
-- 진행: 2026-12-21 Motion Server·내장 가상축 구현, Windows Mock 검증 및 Linux FMU v2 연동 16건 통과. 실축·M3 전체 경로 검증 대기.
+- 상태: `complete`
+- 완료일: 2026-12-21
+- 진행: Windows Mock, Linux FMU v2 16건, 운영 Soft ESC 가상축 3대 및 실축 3대 재Homing 검증 통과. M3 외부 모델 연동은 Soft ESC 프로젝트에서 검증한다.
 - 우선순위: 높음
 - 관련: [DEC-042](../../decisions.md#dec-042-api-schema와-외부-시퀀스-작성-가이드의-책임-분리),
   [TD-049 Halt 해제](TD-049-homing-halt-clear.md), [TD-051 모드 확인](TD-051-homing-mode-confirmation.md),
@@ -99,21 +100,12 @@ Set-point acknowledge이므로 실제 Mode Display와 함께 해석한다.
 - [Homing 처리](../../../motion_server/handlers/command/homing.py)는 Start 송신 확인 이후 새 유효 PDO와
   송신 모드·Controlword를 대조한다. 실제 모드가 Homing이고 Operation Enabled인 대상 전체에서
   같은 주기의 B13·B12·B10이 정상 종료 조합일 때만 B4를 내린다. B15 이력은 저장하지 않는다.
-- 실축과 M3의 시작 직후 피드백 지연을 아직 확인하지 못해 기존 `running` 진입 후 50 ms 유예를
-  유지했다. B13 오류는 즉시 정지 처리하고, B13=1·B10=0이 유지되는 동안 모드 복원을 보류한다.
+- 기존 `running` 진입 후 50 ms 유예를 유지했다. B13 오류는 즉시 정지 처리하고,
+  B13=1·B10=0이 유지되는 동안 모드 복원을 보류한다.
   기존 시작·복원 제한 시간은 각각 2초다. 실행 시간에 대한 새 제한은 추가하지 않았다.
 - [내장 가상축](../../../device/virtual_servo_drive/servo_model.py)은 모드 진입 시 이전 B12를 지우고
   PP에서는 ACK, Homing에서는 원점 획득을 표시한다. B15는 모드 전환 뒤에도 보존한다.
   Homing 오류는 B13으로 표시하며 B3 Drive Fault와 구분한다. Halt·Disable 중에는 지연된 원점 설정이 실행되지 않는다.
-
-## 남은 연동 검증
-
-- 실축과 M3에서 B4=0인 준비 구간부터 Start 반영까지 B13·B12·B10을 대조한다. 새 원점이 적용되기
-  전에 이전 완료 상태가 50 ms 유예 이후까지 남는 경우 현재 값만으로는 두 상태를 구분할 수 없다.
-- M3는 아래 시험에서 확인한 FMU v2를 DTC·UDP·Omniverse 경로에 연결해 시험한다.
-  B10·B15만 제공하면 정상 종료를 판정할 수 없다. 실행 중 완료·오류가 모두 확인되지 않으면
-  기존처럼 정지·취소 전까지 대기가 지속될 수 있다.
-  Soft ESC·DTC·Omniverse 구현 변경은 별도로 진행한다.
 
 ## 완료 조건
 
@@ -123,8 +115,16 @@ Set-point acknowledge이므로 실제 Mode Display와 함께 해석한다.
   새 기준 좌표가 적용됐는지 시험 결과로 확인한다. 서버에 위치 비교 조건을 추가하지 않는다.
 - 진행 중 중복 Home과 충돌하는 운전 지령을 차단한다. 오류·Stop·Disable·Fault·제어권 상실·통신 이상 시
   정지·취소를 우선하고 늦은 피드백이 정상 완료나 자동 재시작을 유발하지 않는다.
-- 내장 Mock에서 지연·중간 상태 누락·오류를 재현하고 실축과 M3 가상축에서 상태 조합과 복원 순서를
-  대조한다. 기존 응답 시점, 상태 조회, Heartbeat·Feedback 유지와 PP의 B12 동작을 회귀 검증한다.
+- 내장 Mock에서 지연·중간 상태 누락·오류를 재현하고 실축과 Soft ESC 로컬 FMU v2 가상축에서
+  상태 조합과 복원 순서를 대조한다. 기존 응답 시점, 상태 조회, Heartbeat·Feedback 유지와 PP의 B12 동작을 회귀 검증한다.
+
+### M3 연동 검증 분담 (2026-12-21 합의)
+
+Soft ESC 프로젝트에서 DTC·UDP·Omniverse 전체 경로에 FMU v2를 연결해 Start 전달 지연과 가속
+재Homing을 검증한다. TD-061의 완료 범위는 Motion Server의 지령 처리와 EtherCAT 경계에서의 동작까지다.
+M3에서는 새 원점이 적용되기 전 이전 완료 출력이 남아 조기 복원되지 않는지, B15 OFF를 놓쳐도
+정상 종료 후 복원되는지 확인한다. 기존 완료 조합이 50 ms 유예를 넘겨 유지되면 현재 값만으로는
+구분할 수 없다. B10·B15만 제공하는 모델에서는 B12·B13 기반의 정상 종료·오류를 판단할 수 없다.
 
 ## 2026-12-21 Windows 검증
 
@@ -157,7 +157,7 @@ FMU 계산 간격은 2 ms로 고정했다. 두 모델에서 PDO 주기 2 ms와 1
 수신했고 중복 Home은 `OPERATION_CONFLICT`로 거부됐다.
 
 이 조건에서는 B15 OFF를 별도로 보존할 필요가 없었다. 지연 시험 중 FMU가 제공한 준비 상태는 B12=0이었다.
-M3에서 이전 완료 출력 `0x9427`이 그대로 남는 경우와 실축 동작은 아직 검증하지 않았다.
+이 시험에서는 M3에서 이전 완료 출력 `0x9427`이 그대로 남는 경우를 검증하지 않았다.
 
 시험한 파일의 SHA-256은 Soft ESC TD-010의 검증 기록과 일치한다.
 
@@ -165,3 +165,70 @@ M3에서 이전 완료 출력 `0x9427`이 그대로 남는 경우와 실축 동�
 |---|---|
 | `FKrCmmtLinear-v2-linux.fmu` | `7ca1f823477e6df1d24c49ed5c90acc2e535ce28b380a87f32e07abce637666b` |
 | `FKrCmmtRotary-v2-linux.fmu` | `c8f706aeb25710305ab65af6b22f6bc263411909d5a062d8bec61944fbfdc7c8` |
+
+## 2026-12-21 DT-Demo 운영 Soft ESC 검증
+
+19:08:54~19:09:22 KST에 DT-Demo의 Motion Server `9ac5fe2`에서 PySOEM으로 혼합 버스에 연결했다.
+PDO 주기는 10 ms였다. 시험 명령은 가상 X·Y·Z(Axis 3·4·5, Slave 4·5·6)에 한 축씩 보냈다.
+Edge-Ubuntu의 Soft ESC가 FMU를 로컬에서 실행했다. 구성 로그와 실행 프로세스에서
+`FKrCmmtLinearV2.so` 3개를 확인했고 각각의 해시가 FMU에 포함된 바이너리와 일치했다.
+이번 `FKrCmmtLinear-v2-linux.fmu`는 Soft ESC TD-009 반영 빌드로, 위의 TD-010 시험과 구분한다.
+SHA-256은 `ca8d4c12bbcfa7723f1ecdd730a98b2bba68954778e4ab8c5df7c555b66a1e89`이다.
+
+| 시험 순서 | 가상 X (3) | 가상 Y (4) | 가상 Z (5) |
+|---|---|---|---|
+| 기존 참조가 유효한 상태에서 Home | 완료 | 완료 | 완료 |
+| PP로 2 mm 이동 후 재Homing | 2 → 0 mm | 2 → 0 mm | 2 → 0 mm |
+| Homing 진행 중 Stop | `stopped` | `stopped` | `stopped` |
+| Stop 후 B15=0에서 Home 한 번 요청 | 완료 | 완료 | 완료 |
+
+- 시험 시작 시 세 축 모두 B15=1이었다. 미참조 시험은 진행 중 Stop으로 PP에 복귀한 뒤
+  `0x0027`이 유지되는 것을 확인하고 시작했다. 전원 투입 직후의 시험과 구분한다.
+- 정상 종료 9건에서 서버가 보관한 Homing 종료 시점의 Statusword는 `0x9427`이었다.
+  이후 실제 Mode Display 1, Statusword `0x8027`, `motion_idle=true`를 확인했다.
+  Start의 API Success와 모드 복원 후 `complete`를 따로 확인했다.
+- 진행 중 Stop 3건에서 뒤늦은 완료나 자동 재시작은 없었다. 가속으로 중간 B15 OFF를
+  생략한 조건은 앞의 Linux FMU v2 시험에서 검증했다.
+- 시험 전후 WKC는 24/24였다. 종료 시 전축 Servo Off, 가상축 모두 0 mm, 제어권 반납을 확인했다.
+  실축 위치는 유지됐고 시험 전부터 있던 실축 Z의 Warning은 그대로였다.
+
+## 2026-12-21 DT-Demo 실축 재Homing 검증
+
+19:05~19:06 KST의 DT Demo 요청 `dt-demo-2680`, `dt-demo-2684`, `dt-demo-2687`에서 실축 0·1·2의
+Home 완료를 확인했다. 19:17:43~19:18:54 KST에 같은 서버 `9ac5fe2`에서 각 축의 기존 원점 참조
+(B15=1)를 확인하고 한 축씩 Enable → Home 한 번 → PP 복귀 확인 → Disable 순서로 재시험했다.
+드라이브 설정은 바꾸지 않았다. Motion Server API 응답과 `enp1s0`의 EtherCAT 주기 데이터(10 ms)를 대조했다.
+
+| 실축 | Homing 방법 (`0x6098`) | Home 요청 ID | 모드 6 준비 SW | 정상 종료 SW | B4 상승부터 종료 조합까지 | PP 복귀 SW |
+|---|---|---|---|---|---|---|
+| X (0) | 37, 현재 위치 | `python-06d6af-14` | `0x8E37` | `0x9637` | 0.23 s | `0x8A37` |
+| Y (1) | -18, 양의 방향 고정 스토퍼 | `python-30e3a0-14` | `0x8E37` | `0x9637` | 37.78 s | `0x8A37` |
+| Z (2) | -17, 음의 방향 고정 스토퍼 | `python-0aa1da-14` | `0x8637` | `0x96B7` | 6.99 s | `0x82B7` |
+
+SW는 Statusword다. 시간은 PDO 관측 주기 차이로 계산했다. 세 축에서 다음 순서가 일치했다.
+
+1. Controlword `0x000F`(B4=0)에서 Mode Display 6을 확인했다. 준비 시 B15=1이었지만 B12=0이었다.
+2. `0x001F`로 Start를 보냈다. API는 `running`으로 응답했고 세 축 모두 진행 중 `0x0237`이 관측됐다.
+3. B13=0·B12=1·B10=1을 확인한 **다음 PDO 주기**에 `0x000F`로 B4를 해제했다.
+   두 주기 동안 모드 6에서 B4=0을 송신한 뒤 PP를 요청했다. 12주기 뒤 Mode Display 1을 확인했다.
+4. 세 요청 모두 `complete`로 종료됐다. PP 복귀 시 B12는 0이었다. 시험 종료 후 WKC 24/24,
+   전축 정지·Servo Off 및 제어권 반납을 확인했다. 실제 위치는 X 0.000 mm, Y -0.013 mm, Z 0.000 mm였다.
+
+### Z축 Warning 관찰
+
+기존 Warning은 시험 전 Servo Off 상태에서 사용자 승인으로 Fault Reset을 한 번 보내 해제했다.
+재Homing 중 B4 상승 약 1.00 s 뒤 위치 -4.065 mm에서 B7이 다시 켜졌다. 사용자가 요청한 대로
+Warning만으로 시험을 중단하지 않았다. Drive Fault(B3)와 Homing Error(B13)는 발생하지 않았다.
+Servo Off 후에도 `0x82B3`과 서버의 `AXIS_DRIVE_WARNING`이 남아 있었다. 재발 후 Reset은 보내지 않았다.
+
+드라이브 진단 이력 `0x10F3:16`·`0x10F3:17`(16진수 부색인)에는 `0x2081`의 ID 16·17이 차례로 기록됐다.
+각각 정지 시 출력단 I²t 경고 한계와 오류 한계다. 해당 드라이브의 분류는 `0x216A:19=16`(Warning),
+`0x216A:1B=4`(Information)였다. [CMMT 매뉴얼 513쪽](../../../Reference/CMMT-AS-S1.pdf#page=513)의
+ID 17 기본값은 Stop category 1이다. 실제 분류와 한계 진단의 재발 원인은 장비 측에서 별도 점검한다.
+
+## 완료 판단
+
+실축 3대와 Soft ESC 로컬 FMU v2 가상축 3대에서 원점 참조가 이미 유효한 경우에도 한 번의 Home으로
+종료 및 PP 복귀를 확인했다. 중간 B15 OFF 누락과 Start 지연은 별도 FMU 시험에서 검증했다.
+이에 따라 Motion Server 범위의 TD-061을 완료한다. Z축의 출력단 부하 진단은 해소되지 않았으며
+M3 외부 모델 연동 시험은 Soft ESC에서 진행한다.

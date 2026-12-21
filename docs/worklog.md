@@ -6,7 +6,7 @@
 
 ## 2026-12-21
 
-### TD-061 Homing 종료 및 이전 모드 복원 구현
+### TD-061 Homing 종료 및 이전 모드 복원 구현·검증 완료
 
 - Soft ESC M3 비동기 통신과 시간 가속 환경에서 재Homing 중 B15 OFF를 놓칠 가능성을
   [TD-061](tasks/td/TD-061-homing-statusword-mode-restore.md)에 기록했다.
@@ -19,7 +19,17 @@
 - Windows 전체 회귀 844건 통과, Bash 전용 1건 제외. API 문서 검사에서 오류 0건.
 - 로컬 Linux 컨테이너에서 직선축·회전축 FMU v2를 Mock PDO 경로에 연결해 16건을 검증했다.
   PDO 2 ms와 10 ms에서 최초 Homing, B15 OFF를 놓친 가속 재Homing, Start 전달 120 ms 지연,
-  진행 중 Stop을 모두 통과했다. 실축 및 DTC·UDP·Omniverse를 포함한 M3 전체 경로 시험은 남아 있다.
+  진행 중 Stop을 모두 통과했다.
+- DT-Demo 운영 서버 `9ac5fe2`에서 Soft ESC 로컬 FMU v2 가상축 3·4·5를 각각 시험했다.
+  기존 참조 상태와 미참조 상태의 Home, PP 2 mm 이동 후 0 mm 재설정과 PP 복귀, 진행 중 Stop을 확인했다.
+  정상 종료 9건, Stop 3건으로 시험을 마치고 전축 Servo Off와 제어권 반납을 확인했다.
+- DT Demo의 기존 실축 0·1·2 Home 완료 로그를 확인하고, B15=1인 실축을 한 축씩 재Homing했다.
+  세 축 모두 정상 종료 조합을 확인한 다음 주기에 B4를 내리고 두 주기 뒤 PP를 요청했다.
+  Mode Display 1 복귀와 `complete`, 시험 종료 시 전축 Servo Off, 제어권 반납, WKC 24/24를 확인했다.
+- 실축 Z는 시험 전 해제한 정지 시 출력단 I²t Warning이 재발했다. Fault 없이 복원을 마쳤고
+  Warning은 유지됐다. 진단 ID 16·17과 장치 분류를 TD-061에 기록했다.
+- M3 외부 모델(DTC·UDP·Omniverse) 연동 검증은 Soft ESC 프로젝트에서 담당하기로 합의하고
+  Motion Server 범위의 TD-061을 `complete`로 변경했다.
 
 ## 2026-12-18
 

@@ -1163,9 +1163,11 @@ Tech Debt 상태 값은 `open`, `in_progress`, `complete`를 사용한다.
 
 ### TD-061 Homing 종료 및 이전 모드 복원 기준을 드라이브 상태로 판단
 
-- 상태: `in_progress`
+- 상태: `complete`
 - 우선순위: 높음
-- 진행: 2026-12-21 서버·내장 가상축 구현 및 Windows Mock 검증. 직선·회전 FMU v2 연동 16건 통과. 실축·M3 전체 경로 시험 대기.
+- 진행: 2026-12-21 Windows Mock, Linux FMU v2 16건, 운영 Soft ESC 가상축 3대 및 실축 3대 검증 통과.
+  실축 PDO에서 정상 종료 후 B4 해제와 PP 복귀 순서를 확인했다. Z축 I²t Warning은 상세 문서에 기록했다.
+- M3 외부 모델 연동은 Soft ESC 프로젝트에서 검증한다.
 - 관련 작업: DEC-042, TD-049, TD-051, TD-056
 - 요약: Homing 중 B4를 유지하고 B13=0, B12=1, B10=1 확인 후 B4 해제 송신과 이전 모드 복원을 순서대로 진행한다.
   B15는 원점 참조 유효성에만 사용한다.
