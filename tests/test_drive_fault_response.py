@@ -7,7 +7,7 @@ from motion_server.control.axis_operations import hold_faulted_axes
 from motion_server.app.standstill import StandstillFeedback
 from motion_server.failure import InvalidStateException
 from motion_server.control.csp_trajectory_generator import CspTrajectoryGenerator
-from motion_server.handlers.command.homing import update_homing_state
+from motion_server.handlers.command.homing import homing_axis_status, update_homing_state
 from motion_server.handlers.command.jog import stop_jog
 from motion_server.handlers.command.axis_state import reset_faults
 from motion_server.handlers.command.trajectory import update_active
@@ -167,11 +167,15 @@ class DriveFaultResponseTest(unittest.TestCase):
 
     def test_cancelled_homing_axis_is_not_processed_again(self):
         runtime, state, _ = self.make_runtime("homing")
+        runtime.pdo_feedback_valid = True
+        runtime.pdo_feedback_cycle = 3
+        runtime.pdo_feedback_commands = ((6, 0x1F), (6, 0x1F))
         state["homing"] = {"active": True, "axes": [0, 1],
+                           "_boundary": 0, "_output": {0: (6, 0x1F), 1: (6, 0x1F)},
+                           "start_time": 0.0,
                            "original_motion_modes": {0: "pp", 1: "pp"}}
         hold_faulted_axes(runtime, state)
-        with patch("motion_server.handlers.command.homing.homing_axis_status") as status:
-            status.return_value = {"axis": 1, "referenced": False, "homing_error": False}
+        with patch("motion_server.handlers.command.homing.homing_axis_status", wraps=homing_axis_status) as status:
             update_homing_state(runtime, state)
             status.assert_called_once_with(runtime, 1)
         self.assertEqual(state["motion_modes"], ["pp", "homing"])

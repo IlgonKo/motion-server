@@ -84,7 +84,7 @@ class HomingModeTransitionTest(unittest.TestCase):
                     self.assertEqual(runtime.started, [1, 0])
                     self.assertEqual(runtime.start_edges[0][1][0], 6)
                     self.assertEqual(state["homing"]["state"], "running")
-                    # Observe referenced low, then its new rising edge.
+                    # The drive reports Homing attained and Target reached in mode 6.
                     update_homing_state(runtime, state)
                     exchange(runtime, cycles=4)
                     state["homing"]["start_time"] -= 1

@@ -34,6 +34,7 @@ class VirtualCiA402Servo:
         self.halt_active = False
         self.homing_active = False
         self.homing_counter = 0
+        self.homing_attained = False
         self.homing_referenced = False
         self.homing_error = False
         self.software_limit_warning = False
@@ -183,9 +184,12 @@ class VirtualCiA402Servo:
         )
         if next_mode != current_mode:
             self.stop_at_current_position()
-            if next_mode != 6:
-                self.homing_active = False
-                self.homing_error = False
+            # Clear mode-specific status without losing a valid axis reference.
+            self.pp_setpoint_ack = False
+            self.homing_active = False
+            self.homing_counter = 0
+            self.homing_attained = False
+            self.homing_error = False
         self.od.write(0x6060,next_mode)
         self.od.write(0x6061,next_mode)
         self._last_mode_command = next_mode
@@ -319,17 +323,20 @@ class VirtualCiA402Servo:
 
         if self.target_reached:
             statusword |= (1 << 10)
-        if self.pp_setpoint_ack:
+        if mode == 1 and self.pp_setpoint_ack:
             statusword |= (1 << 12)
+        elif mode == 6:
+            if self.homing_error:
+                statusword |= self.device_profile.HOMING_ERROR_MASK
+            elif self.homing_attained:
+                statusword |= self.device_profile.HOMING_ATTAINED_MASK
         if self._is_moving():
             statusword |= (1 << 8)
         if self._software_limit_is_active():
             statusword |= (1 << 7)
             statusword |= (1 << 11)
         if self.homing_referenced:
-            statusword |= (1 << 15)
-        if mode == 6 and self.homing_error:
-            statusword |= (1 << 3)
+            statusword |= self.device_profile.HOMING_REFERENCED_MASK
 
         self.od.write(0x6041, statusword)
         self.previous_controlword = controlword
@@ -339,7 +346,11 @@ class VirtualCiA402Servo:
     # ---------------------------------
 
     def process_homing(self):
-        if self.sm.get_statusword() != 0x0027:
+        if self.sm.get_statusword() != 0x0027 or self.halt_active or self.homing_error:
+            self.homing_active = False
+            self.homing_counter = 0
+            self.homing_attained = False
+            self.target_reached = abs(self.actual_velocity) <= 1e-9
             return
 
         controlword = self.od.read(0x6040)
@@ -348,11 +359,11 @@ class VirtualCiA402Servo:
             not bool(self.previous_controlword & (1 << 4))
         )
 
-        if start_homing:
+        if start_homing and not self.homing_active:
             self.homing_active = True
             self.homing_counter = max(1, int(0.1 / self.cycle_time))
+            self.homing_attained = False
             self.homing_referenced = False
-            self.homing_error = False
             self.actual_velocity = 0.0
             self._write_actual_feedback()
             self.target_reached = False
@@ -370,6 +381,7 @@ class VirtualCiA402Servo:
         self._write_actual_feedback()
         self.target_reached = True
         self.homing_active = False
+        self.homing_attained = True
         self.homing_referenced = True
 
     # ---------------------------------

@@ -169,6 +169,49 @@ class VirtualOdModelTest(unittest.TestCase):
 
         self.assertEqual(servo.od.read(0x6061), -3)
 
+    def test_homing_attained_is_independent_of_reference_and_pp_ack(self):
+        profile = CMMTASDeviceProfile(axis_index=0, slave_index=0)
+        servo = VirtualCiA402Servo(cycle_time=.05, device_profile=profile)
+
+        def step(mode, cw):
+            servo.od.write(0x6060, mode)
+            servo.od.write(0x6040, cw)
+            servo.model_update()
+            return servo.get_statusword() & 0xB400  # B15, B13, B12 and B10
+
+        step(6, 6)
+        step(6, 7)
+        self.assertEqual(step(6, 0x0F), 0x0400)
+        self.assertEqual(step(6, 0x1F), 0)
+        self.assertEqual(step(6, 0x1F), 0x9400)
+        self.assertEqual(step(6, 0x0F), 0x9400)
+        self.assertEqual(step(1, 0x0F) & 0x9000, 0x8000)
+        self.assertEqual(step(1, 0x1F) & 0x9000, 0x9000)
+        self.assertEqual(step(6, 0x0F), 0x8400)
+        self.assertEqual(step(6, 0x1F), 0)
+        self.assertEqual(step(6, 0x1F), 0x9400)
+
+    def test_interrupted_virtual_homing_cannot_finish_on_a_later_cycle(self):
+        for reason, word in (("halt", 0x10F), ("disable", 7), ("error", 0x1F)):
+            with self.subTest(reason=reason):
+                profile = CMMTASDeviceProfile(axis_index=0, slave_index=0)
+                servo = VirtualCiA402Servo(cycle_time=.05, device_profile=profile)
+                servo.actual_position = 1450
+                servo.od.write(0x6060, 6)
+                for cw in (6, 7, 0x0F, 0x1F):
+                    servo.od.write(0x6040, cw)
+                    servo.model_update()
+                self.assertTrue(servo.homing_active)
+                servo.homing_error = reason == "error"
+                for cw in (word, 0x0F, 0x0F):
+                    servo.od.write(0x6040, cw)
+                    servo.model_update()
+                    status = servo.get_statusword()
+                    self.assertFalse(servo.homing_active)
+                    self.assertEqual(status & 0x9008, 0)
+                    self.assertEqual(bool(status & 0x2000), reason == "error")
+                    self.assertEqual(servo.actual_position, 1450)
+
     def test_axis_specific_configuration_uses_real_profile_policy(self):
         def config(axis_index, pdo_configuration):
             return CmmtDeviceConfig(

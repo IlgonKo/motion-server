@@ -1,7 +1,7 @@
 """Homing command boundaries; no EtherCAT interface or physical motion."""
 import unittest
 from types import SimpleNamespace
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 from device.cmmt.profile import CMMTASDeviceProfile, CMMTSTDeviceProfile
 from motion_server.app.cycle import exchange
@@ -11,6 +11,7 @@ from motion_server.handlers.command.axis_state import stop_axes
 from motion_server.handlers.command.homing import (
     finish_homing, start_homing, update_homing_state,
 )
+from motion_server.handlers.command.motion import unreferenced_axes
 from tests.test_stop_command_contract import StopRuntime, axis, stop_state
 
 
@@ -74,11 +75,11 @@ class HomingRuntime(StopRuntime):
                     if self.ready[index]:
                         self.started[index] += 1
                         self.pending[index] = 3
-                        slave.txpdo.statusword &= ~0x8000
+                        slave.txpdo.statusword &= ~0x9400
                 if self.pending[index]:
                     self.pending[index] -= 1
                     if not self.pending[index]:
-                        slave.txpdo.statusword |= 0x8400
+                        slave.txpdo.statusword |= 0x9400
             self.previous[index] = cw
 
 
@@ -202,6 +203,113 @@ class HomingCommandContractTest(unittest.TestCase):
         self.assertEqual(runtime.slaves[0].rxpdo.controlword, 0x010F)
         restore(runtime, state)
         self.assertEqual(state["homing"]["state"], "stopped")
+
+
+class HomingStatuswordTest(unittest.TestCase):
+    """Drive the running phase with explicit TxPDO samples, independent of B15."""
+
+    def start(self, axes=(0,)):
+        runtime = HomingRuntime()
+        state = stop_state(["pp", "pp"])
+        for index in axes:
+            runtime.slaves[index].txpdo.statusword = 0x9427
+        run_home(runtime, state, axes)
+        runtime.pending = [0, 0]
+        state["homing"]["start_time"] -= 1
+        return runtime, state
+
+    def sample(self, runtime, state, statusword, *, mode=6, valid=True):
+        exchange(runtime, cycles=1)
+        runtime.pdo_feedback_valid = valid
+        feedback = runtime.slaves[0].txpdo
+        feedback.mode_of_operation_display = mode
+        feedback.statusword = statusword
+        update_homing_state(runtime, state)
+
+    def test_completion_is_independent_of_reference_and_restores_after_b4_low(self):
+        for b15 in (0, 0x8000):
+            with self.subTest(b15=b15):
+                runtime, state = self.start()
+                self.sample(runtime, state, 0x1427 | b15)
+                self.assertEqual(unreferenced_axes(runtime, [0]), [] if b15 else [0])
+                self.assertEqual(state["homing"]["per_axis"][0]["referenced"], bool(b15))
+                self.assertEqual(runtime.slaves[0].rxpdo.controlword, 0x0F)
+                self.assertTrue(state["homing"]["active"])
+                boundary = len(runtime.sent)
+                restore(runtime, state)
+                self.assertEqual([f[0] for f in runtime.sent[boundary:]],
+                                 [(6, 0x0F), (6, 0x0F), (1, 0x0F)])
+                self.assertEqual(state["homing"]["state"], "complete")
+
+    def test_partial_or_invalid_feedback_cannot_release_start(self):
+        runtime, state = self.start()
+        # Reusing the Start confirmation itself is insufficient.
+        runtime.slaves[0].txpdo.statusword = 0x9427
+        update_homing_state(runtime, state)
+        self.assertEqual(runtime.slaves[0].rxpdo.controlword, 0x1F)
+        for word, mode, valid in (
+            (0x8027, 6, True), (0x8427, 6, True), (0x9027, 6, True),
+            (0x9427, 1, True), (0xB427, 1, True), (0x9423, 6, True),
+            (0x9427, 6, False), (0xB427, 6, False),
+        ):
+            with self.subTest(word=hex(word), mode=mode, valid=valid):
+                self.sample(runtime, state, word, mode=mode, valid=valid)
+                self.assertEqual(runtime.slaves[0].rxpdo.controlword, 0x1F)
+                self.assertNotIn("_restoring", state["homing"])
+        self.sample(runtime, state, 0x9427)
+        restore(runtime, state)
+        self.assertEqual(state["homing"]["state"], "complete")
+
+    def test_delayed_start_ignores_old_completion_during_initial_monitor_delay(self):
+        runtime, state = self.start()
+        started = state["homing"]["start_time"]
+        with patch("motion_server.handlers.command.homing.time.monotonic") as clock:
+            for elapsed, word in ((.01, 0x9427), (.04, 0x9427), (.06, 0x8427), (.08, 0x8027)):
+                clock.return_value = started + elapsed
+                self.sample(runtime, state, word)
+                self.assertEqual(runtime.slaves[0].rxpdo.controlword, 0x1F)
+            clock.return_value = started + .10
+            self.sample(runtime, state, 0x9427)
+            restore(runtime, state)
+        self.assertEqual(state["homing"]["state"], "complete")
+
+    def test_error_precedes_completion_even_during_monitor_delay(self):
+        runtime, state = self.start()
+        state["homing"]["start_time"] += 1
+        self.sample(runtime, state, 0xB427)
+        restore(runtime, state)
+        self.assertEqual(state["homing"]["state"], "error")
+        self.assertEqual(state["motion_modes"][0], "pp")
+
+    def test_homing_error_while_moving_halts_before_restoring_mode(self):
+        runtime, state = self.start()
+        self.sample(runtime, state, 0x2027)
+        for _ in range(3):
+            self.sample(runtime, state, 0x2027)
+            self.assertEqual(runtime.sent[-1][0], (6, 0x10F))
+            self.assertEqual(state["motion_modes"][0], "homing")
+        self.sample(runtime, state, 0x2427)
+        restore(runtime, state)
+        self.assertEqual(state["homing"]["state"], "error")
+        self.assertEqual(state["motion_modes"][0], "pp")
+
+    def test_all_axes_must_report_completion_together(self):
+        runtime, state = self.start((0, 1))
+        for first, second in ((0x9427, 0x8427), (0x9027, 0x9427)):
+            runtime.slaves[1].txpdo.statusword = second
+            self.sample(runtime, state, first)
+            self.assertEqual([s.rxpdo.controlword for s in runtime.slaves], [0x1F, 0x1F])
+        self.sample(runtime, state, 0x9427)
+        restore(runtime, state)
+        self.assertEqual(state["homing"]["state"], "complete")
+
+    def test_stop_during_home_wins_over_late_completion(self):
+        runtime, state = self.start()
+        stop_axes({"cmd": "system/axis/stop", "axis": 0}, runtime, state, {"id": 1})
+        self.sample(runtime, state, 0x9427)
+        restore(runtime, state)
+        self.assertEqual(state["homing"]["state"], "stopped")
+        self.assertEqual(runtime.started, [1, 0])
 
 
 if __name__ == "__main__":

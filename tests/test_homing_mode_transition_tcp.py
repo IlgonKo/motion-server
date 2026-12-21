@@ -21,10 +21,24 @@ SERVER_CODE = """
 import sys, time
 from pathlib import Path
 from configuration import ConfigurationSource
+from device.virtual_servo_drive.servo_model import VirtualCiA402Servo
 from ethercat.mock_master import MockMaster
 from motion_server.application import MotionServerApplication
 
 folder = Path(sys.argv[1])
+model_home = VirtualCiA402Servo.process_homing
+def accelerated_rehome(model):
+    # The entire second Home fits in one model update, without a B15-low sample.
+    if not model.homing_referenced:
+        return model_home(model)
+    cycle_time = model.cycle_time
+    try:
+        model.cycle_time = .1
+        model_home(model)
+    finally:
+        model.cycle_time = cycle_time
+VirtualCiA402Servo.process_homing = accelerated_rehome
+
 receive = MockMaster.receive_processdata
 def delayed_feedback(self):
     result = receive(self)
@@ -124,6 +138,7 @@ PYSOEM_DC_ENABLED=0
                             self.assertEqual(status["motion_mode"], "pv")
                         else:
                             self.assertEqual(response["data"]["homing"]["state"], "running")
+                            self.check_rehome(request)
                     self.assertFalse((folder / "premature-start").exists())
                     self.assertTrue(request("system/server/status")["initialized"])
                 finally:
@@ -137,6 +152,31 @@ PYSOEM_DC_ENABLED=0
                     if sys.exc_info()[0] is not None:
                         print(output)
                 self.assertNotIn("Traceback", output)
+
+    def check_rehome(self, request):
+        def wait_idle(mode):
+            deadline = time.monotonic() + 4
+            while time.monotonic() < deadline:
+                status = request("system/axis/status", axis=0)
+                if status["motion_idle"] and status["mode_display"] == mode:
+                    return status
+                time.sleep(.01)
+            self.fail(f"Axis did not return to idle: {status}")
+
+        self.assertEqual(wait_idle(3)["homing"]["state"], "complete")
+        request("system/axis/mode", axis=0, mode="pp")
+        wait_idle(1)
+        request("system/axis/move_abs", axis=0, position=2, profile_velocity=20)
+        moved = wait_idle(1)
+        self.assertAlmostEqual(moved["actual_position"], 2, delta=.02)
+        self.assertTrue(moved["statusword"] & 0x8000)
+        started = request("system/axis/home", axis=0)["homing"]
+        self.assertEqual(started["state"], "running")
+        self.assertEqual(started["per_axis"][0]["statusword"] & 0xB400, 0x9400)
+        restored = wait_idle(1)
+        self.assertEqual(restored["homing"]["state"], "complete")
+        self.assertEqual(restored["actual_position"], 0)
+        self.assertEqual(restored["statusword"] & 0x9000, 0x8000)
 
     def test_delayed_home_keeps_status_feedback_and_heartbeat_responsive(self):
         self.run_case(False)

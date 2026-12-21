@@ -22,11 +22,14 @@ from motion_server.failure import (
 from motion_server.app.state import inactive_homing_state
 
 HOMING_MODE_TIMEOUT_SECONDS = 2.0
+HOMING_MONITOR_DELAY_SECONDS = 0.05
 
 
 def homing_axis_status(runtime, axis_index):
     profile = axis_device_profile(runtime, axis_index)
     statusword = int(runtime.slaves[axis_index].txpdo.statusword)
+    mode_display = int(runtime.slaves[axis_index].txpdo.mode_of_operation_display)
+    homing_error = mode_display == profile.HOMING_MODE and bool(statusword & profile.HOMING_ERROR_MASK)
     return {
         "axis": axis_index,
         "statusword": statusword,
@@ -34,12 +37,12 @@ def homing_axis_status(runtime, axis_index):
         "operation_enabled": (statusword & 0x006F) == 0x0027,
         "target_reached": bool(statusword & (1 << 10)),
         "referenced": bool(statusword & profile.HOMING_REFERENCED_MASK),
-        "homing_error": bool(statusword & profile.HOMING_ERROR_MASK),
+        "homing_error": homing_error,
         "fault": bool(statusword & 0x0008),
-        "error": bool(statusword & profile.HOMING_ERROR_MASK),
+        "error": homing_error,
         "warning": bool(statusword & (1 << 7)),
         "actual_position": float(runtime.slaves[axis_index].txpdo.actual_position),
-        "mode_display": int(runtime.slaves[axis_index].txpdo.mode_of_operation_display),
+        "mode_display": mode_display,
     }
 
 
@@ -101,7 +104,7 @@ def finish_homing(runtime, state, result, message):
     homing.pop("_start_pending", None)
     set_homing_start_bit(runtime, axes, False)
     temporary_halt = set()
-    if result == "stopped":
+    if result == "stopped" or (result == "error" and homing["state"] == "running"):
         for axis in axes:
             clear_axis_velocity_command(runtime, axis)
             hold_axis_at_actual_position(runtime, state, axis)
@@ -129,6 +132,12 @@ def _continue_homing_restore(runtime, state, homing):
         if not _homing_output_confirmed(runtime, homing, axes, cycles=1 if homing["_restore_requested"] else 2):
             return
         if not homing["_restore_requested"]:
+            if homing["_result"] == "error":
+                # B13=1 with B10=0 reports an error while still moving.
+                for axis in axes:
+                    status = homing_axis_status(runtime, axis)
+                    if status["homing_error"] and not status["target_reached"]:
+                        return
             for axis in axes:
                 original = homing["original_motion_modes"][axis]
                 configure_mode_code(runtime, original, axis)
@@ -247,10 +256,6 @@ def start_homing(message, runtime, state, client):
             statuses = checked_statuses()
             if not _homing_output_confirmed(runtime, homing, axis_indices):
                 return None
-            if phase == "start_high":
-                for status in statuses:
-                    if not status["referenced"]:
-                        homing["referenced_seen_low"][status["axis"]] = True
             if phase != "mode" and not _homing_output_confirmed(runtime, homing, axis_indices, cycles=2):
                 return None
             if phase == "start_low":
@@ -268,16 +273,12 @@ def start_homing(message, runtime, state, client):
             elif phase == "halt_clear":
                 if not modes_ready(statuses):
                     raise InvalidStateException(command, "homing_mode_lost_before_start")
-                homing["initial_referenced"] = {
-                    status["axis"]: status["referenced"] for status in statuses
-                }
-                homing["referenced_seen_low"] = {
-                    axis: not referenced for axis, referenced in homing["initial_referenced"].items()
-                }
                 set_homing_start_bit(runtime, axis_indices, True)
                 phase = "start_high"
             else:
                 homing.pop("_start_pending", None)
+                # Evaluate completion only on feedback after the confirmed Start.
+                homing["_boundary"] = runtime.pdo_feedback_cycle
                 homing.update(state="running", start_time=time.monotonic())
                 runtime.logger.status(f"Received {command}: axes={axis_indices} original_modes={original_modes}")
                 return status_data(homing_status_message(runtime, state))
@@ -314,35 +315,29 @@ def update_homing_state(runtime, state):
         axis for axis in homing.get("axes", [])
         if axis not in homing.get("fault_cancelled_axes", [])
     ]
+    if not axes or not _homing_output_confirmed(runtime, homing, axes):
+        return
     statuses = [
         homing_axis_status(runtime, axis_index)
         for axis_index in axes
     ]
     homing["per_axis"] = statuses
 
-    status_by_axis = {
-        status["axis"]: status
-        for status in statuses
-    }
-    referenced_seen_low = homing.setdefault("referenced_seen_low", {})
-    for axis_index, status in status_by_axis.items():
-        if not status["referenced"]:
-            referenced_seen_low[axis_index] = True
-
     if any(status["homing_error"] for status in statuses):
         finish_homing(runtime, state, "error", "Homing error bit is set.")
         return
 
-    elapsed = time.monotonic() - float(homing.get("start_time") or time.monotonic())
-    monitor_ready = elapsed >= 0.05
-    completion_ready = (
-        bool(statuses)
-        and monitor_ready
-        and all(
-            status_by_axis[axis_index]["referenced"]
-            and bool(referenced_seen_low.get(axis_index, False))
-            for axis_index in axes
-        )
-    )
-    if completion_ready:
-        finish_homing(runtime, state, "complete", "Axis referenced.")
+    if time.monotonic() - homing["start_time"] < HOMING_MONITOR_DELAY_SECONDS:
+        return
+
+    # B12 means Homing attained only in mode 6. B15 independently gates position commands.
+    for status in statuses:
+        profile = axis_device_profile(runtime, status["axis"])
+        if not (
+            status["mode_display"] == profile.HOMING_MODE
+            and status["operation_enabled"]
+            and status["statusword"] & profile.HOMING_ATTAINED_MASK
+            and status["target_reached"]
+        ):
+            return
+    finish_homing(runtime, state, "complete", "Homing completed.")

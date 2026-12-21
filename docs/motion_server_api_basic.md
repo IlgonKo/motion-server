@@ -526,16 +526,23 @@ Mode display(0x6061)=6을 확인한 뒤 Halt=0/Start=0 주기를 전달하고 �
 
 모드 확인은 최대 2초 동안 비동기로 대기한다. 이때 Homing 상태는 `starting`이며
 PDO·Feedback·Heartbeat 및 다른 TCP 요청 처리는 계속된다. Start 전송 후 `running`으로
-전환하고 원래 request_id의 Success를 반환한다. Homing 완료는 Referenced와
-이전 운전 모드의 새 Mode Display가 확인된 뒤 Homing 상태에 표시한다. 확인 기한 내 전환되지 않으면 `TIMEOUT`으로
+전환하고 원래 request_id의 Success를 반환한다. 시작 절차가 기한을 넘기면 `TIMEOUT`으로
 실패하며 Start=0/Halt=1을 유지하고 원래 요청 모드로 복원한다. 이전 운전을 자동 재개하지 않는다.
+
+정상 진행 중에는 Start(B4)=1을 유지한다. `running` 진입 후 50 ms부터 유효한 Homing 모드
+피드백에서 Statusword의 B13(Homing error)=0, B12(Homing attained)=1, B10(Target reached)=1을
+확인한다. 오류는 50 ms 유예 없이 처리한다. 종료 조건을 만족하면 Homing 모드에서 B4=0 송신을
+확인한 후 이전 운전 모드를 요청한다. 실제 Mode Display까지 복원되면 상태 조회에서
+`homing.state=complete`로 표시한다. B15(Referenced)는 축의 원점 참조 유효성을 나타내며
+재Homing 중 B15가 잠시 꺼지는 구간을 관측할 필요는 없다. 위치 지령의 참조 조건은 그대로 유지한다.
 
 준비/실행 중 Home 재요청은 `OPERATION_CONFLICT`로 거부한다. 서버가 하나의 Homing
 작업을 관리하므로 다른 축을 지정한 재요청도 최초 대상 축·복귀 모드를 덮어쓰지 않는다.
 Stop·Disable·Drive Fault·권한 상실·연결 종료·Bus 복구 이후에는 대기하던 요청이
 뒤늦게 Start를 전송하지 않는다. 정상 완료 시 최초 PP/PV 등 운전 모드로 복귀한다.
 ([TD-049](tasks/td/TD-049-homing-halt-clear.md),
-[TD-051](tasks/td/TD-051-homing-mode-confirmation.md))
+[TD-051](tasks/td/TD-051-homing-mode-confirmation.md),
+[TD-061](tasks/td/TD-061-homing-statusword-mode-restore.md))
 
 
 절대 위치 이동:

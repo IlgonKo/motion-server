@@ -4,6 +4,23 @@
 날짜는 기본적으로 Git commit 날짜를 기준으로 정리했고, 아직 commit되지 않은 작업은 현재 작업일 기준으로 별도 기록한다.
 미완료 기능과 기술 부채는 [Remaining Tasks](remaining_tasks.md)에서 별도로 관리한다.
 
+## 2026-12-21
+
+### TD-061 Homing 종료 및 이전 모드 복원 구현
+
+- Soft ESC M3 비동기 통신과 시간 가속 환경에서 재Homing 중 B15 OFF를 놓칠 가능성을
+  [TD-061](tasks/td/TD-061-homing-statusword-mode-restore.md)에 기록했다.
+- IEC 61800-7-201 §11.4, CMMT 표 475·476과 사용자 실축 관찰을 대조했다. 정상 종료 조합
+  (B13=0, B12=1, B10=1)까지 B4를 유지하고 해제 송신 확인 후 이전 모드로 복원하기로 했다.
+- 서버에서 B15 전이 이력을 제거하고 기존 50 ms 관찰 유예와 비동기 복원 절차를 유지했다.
+  내장 가상축에서 Homing B12·B13을 PP ACK 및 Drive Fault와 구분했다.
+- Windows 내장 Mock TCP에서 PP로 2 mm 이동 후 한 주기 만에 끝나는 재Homing으로
+  0 mm 설정과 PP 복귀를 확인했다.
+- Windows 전체 회귀 844건 통과, Bash 전용 1건 제외. API 문서 검사에서 오류 0건.
+- 로컬 Linux 컨테이너에서 직선축·회전축 FMU v2를 Mock PDO 경로에 연결해 16건을 검증했다.
+  PDO 2 ms와 10 ms에서 최초 Homing, B15 OFF를 놓친 가속 재Homing, Start 전달 120 ms 지연,
+  진행 중 Stop을 모두 통과했다. 실축 및 DTC·UDP·Omniverse를 포함한 M3 전체 경로 시험은 남아 있다.
+
 ## 2026-12-18
 
 ### TD-060 PP 이동 접수 시 축별 Software Position Limit 사전 검증 완료

@@ -217,8 +217,6 @@ def public_homing_state(state):
     homing = {key: value for key, value in state["homing"].items() if not key.startswith("_")}
     homing.pop("fault_cancelled_axes", None)
     homing.pop("original_motion_modes", None)
-    homing.pop("initial_referenced", None)
-    homing.pop("referenced_seen_low", None)
     return homing
 
 
