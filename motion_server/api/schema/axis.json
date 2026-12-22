@@ -359,10 +359,11 @@
         },
         "profile_velocity": {
           "$ref": "common.json#/$defs/number",
-          "description": "Axis API units per second."
+          "description": "Axis API units per second. PP requires positive drive values for velocity, acceleration and deceleration. Omitting both speed fields uses the current RxPDO velocity."
         },
         "profile_velocities": {
-          "$ref": "common.json#/$defs/numbers"
+          "$ref": "common.json#/$defs/numbers",
+          "description": "Speeds in selected axis order. An invalid PP profile rejects the entire request before the new set-point bit is set."
         }
       },
       "required": [
@@ -402,10 +403,11 @@
         },
         "profile_velocity": {
           "$ref": "common.json#/$defs/number",
-          "description": "Axis API units per second."
+          "description": "Axis API units per second. PP requires positive drive values for velocity, acceleration and deceleration. Omitting both speed fields uses the current RxPDO velocity."
         },
         "profile_velocities": {
-          "$ref": "common.json#/$defs/numbers"
+          "$ref": "common.json#/$defs/numbers",
+          "description": "Speeds in selected axis order. An invalid PP profile rejects the entire request before the new set-point bit is set."
         }
       },
       "required": [
@@ -1099,10 +1101,11 @@
         },
         "profile_velocity": {
           "$ref": "common.json#/$defs/number",
-          "description": "Axis API units per second."
+          "description": "Axis API units per second. PP requires positive drive values for velocity, acceleration and deceleration. Omitting both speed fields uses the current RxPDO velocity."
         },
         "profile_velocities": {
-          "$ref": "common.json#/$defs/numbers"
+          "$ref": "common.json#/$defs/numbers",
+          "description": "Speeds in selected axis order. An invalid PP profile rejects the entire request before the new set-point bit is set."
         }
       },
       "required": [
@@ -1142,10 +1145,11 @@
         },
         "profile_velocity": {
           "$ref": "common.json#/$defs/number",
-          "description": "Axis API units per second."
+          "description": "Axis API units per second. PP requires positive drive values for velocity, acceleration and deceleration. Omitting both speed fields uses the current RxPDO velocity."
         },
         "profile_velocities": {
-          "$ref": "common.json#/$defs/numbers"
+          "$ref": "common.json#/$defs/numbers",
+          "description": "Speeds in selected axis order. An invalid PP profile rejects the entire request before the new set-point bit is set."
         }
       },
       "required": [

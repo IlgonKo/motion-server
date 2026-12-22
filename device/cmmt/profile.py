@@ -11,6 +11,7 @@ from device.cmmt.rxpdo import RxPDO
 from device.cmmt.txpdo import TxPDO
 from device.capabilities import DeviceCapability
 from device.exceptions import DeviceIdentityMismatchException
+from motion_server.failure import SdoObjectNotFoundException
 
 
 from device.cmmt.persistent_parameters import PERSISTENT_PARAMETER_ROLES, PARAMETER_SCHEMA_VERSION
@@ -702,7 +703,7 @@ class CMMTDeviceProfile:
     def read_profile_settings(self, master, axis_index):
         return run_sdo_steps(self.read_profile_settings_steps(master, axis_index))
 
-    def read_profile_settings_steps(self, master, axis_index):
+    def read_profile_settings_steps(self, master, axis_index, *, require_jerk=False):
         sdo = master.sdo
         velocity = yield sdo_call(sdo.read_uint32, axis_index, self.PROFILE_VELOCITY_INDEX, 0, retryable=True)
         acceleration = yield sdo_call(
@@ -711,9 +712,15 @@ class CMMTDeviceProfile:
         deceleration = yield sdo_call(
             sdo.read_uint32, axis_index, self.PROFILE_DECELERATION_INDEX, 0, retryable=True,
         )
-        jerk = yield sdo_call(
-            sdo.read_uint32, axis_index, self.PP_JERK_INDEX, self.PP_JERK_SUBINDEX, retryable=True,
-        )
+        try:
+            jerk = yield sdo_call(
+                sdo.read_uint32, axis_index, self.PP_JERK_INDEX, self.PP_JERK_SUBINDEX, retryable=True,
+            )
+        except SdoObjectNotFoundException:
+            # Older CMMT-AS variants lack 0x60A4:01. Keep the three PP values.
+            if require_jerk:
+                raise
+            jerk = 0
         return [float(velocity), float(acceleration), float(deceleration), float(jerk)]
 
     def read_motion_limits(self, master, axis_index):

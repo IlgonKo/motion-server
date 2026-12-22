@@ -18,7 +18,7 @@ from motion_server.handlers.status.axis_status import axis_status_message, axes_
 from motion_server.server import build_initialized_server_state
 
 
-class PpSoftwareLimitTest(unittest.TestCase):
+class PpCommandFixture(unittest.TestCase):
     def setUp(self):
         with tempfile.TemporaryDirectory() as directory:
             folder = Path(directory)
@@ -70,6 +70,8 @@ class PpSoftwareLimitTest(unittest.TestCase):
             dict(self.state.get("_motion_reservations", {})),
         )
 
+
+class PpSoftwareLimitTest(PpCommandFixture):
     def test_outside_by_one_count_or_more_rejects_every_axis_without_sdo_or_handshake(self):
         self.runtime.slaves[0].txpdo.actual_position = 99000
         self.runtime.slaves[1].txpdo.actual_position = -1000000
@@ -92,12 +94,12 @@ class PpSoftwareLimitTest(unittest.TestCase):
                     self.assertEqual(self.outputs(), before)
 
     def test_reordered_axes_and_inclusive_endpoints_use_each_axes_own_scale(self):
-        pending = self.command("system/axes/move_abs", axes=[1, 0], positions=[-2, 100])
+        pending = self.command("system/axes/move_abs", axes=[1, 0], positions=[-2, 100], profile_velocity=1)
         self.assertEqual(self.state["_pending_motion"][0].positions, [100000, -2000000])
         pending.cancel()
         self.runtime.slaves[0].txpdo.actual_position = 1000
         self.runtime.slaves[1].txpdo.actual_position = 2000000
-        pending = self.command("system/axes/move_rel", axes=[1, 0], distances=[3, -5])
+        pending = self.command("system/axes/move_rel", axes=[1, 0], distances=[3, -5], profile_velocity=1)
         self.assertEqual(self.state["_pending_motion"][1].positions, [-4000, 5000000])
         pending.cancel()
 
@@ -110,7 +112,7 @@ class PpSoftwareLimitTest(unittest.TestCase):
                          "startup_fallback")
         with self.assertRaises(LimitViolationException):
             self.command("system/axis/move_abs", axis=0, position=1000.001)
-        self.command("system/axis/move_abs", axis=0, position=1000).cancel()
+        self.command("system/axis/move_abs", axis=0, position=1000, profile_velocity=1).cancel()
 
     def test_direct_and_grouped_access_status_and_recovery_share_two_signed_values(self):
         self.command("system/axis/software_position_limits", axis=0, negative_limit=-4, positive_limit=100)
@@ -128,7 +130,7 @@ class PpSoftwareLimitTest(unittest.TestCase):
         self.runtime.sdo.write_int32(0, 0x607D, 2, 95000)
         refresh_axis_parameter_cache(self.runtime, 0)
         self.assertEqual(self.limits.software_limits_for_axis(0), [-4000, 95000])
-        self.command("system/axis/move_abs", axis=0, position=90).cancel()
+        self.command("system/axis/move_abs", axis=0, position=90, profile_velocity=1).cancel()
 
     def test_unconfirmed_write_does_not_authorize_an_old_target(self):
         with patch.object(self.runtime.sdo, "read_int32", side_effect=RuntimeError("readback failed")):
@@ -166,7 +168,7 @@ class PpSoftwareLimitTest(unittest.TestCase):
             self.command("system/axis/move_abs", axis=0, position=70)
         self.command("system/axis/software_position_limits", axis=0, positive_limit=90)
         self.assertEqual(self.limits.software_limits_for_axis(0), [-8000, 90000])
-        self.command("system/axis/move_abs", axis=0, position=90).cancel()
+        self.command("system/axis/move_abs", axis=0, position=90, profile_velocity=1).cancel()
 
     def test_mixed_pp_csp_rejection_leaves_csp_untouched(self):
         self.state["motion_modes"][1] = "csp"
@@ -189,7 +191,7 @@ class PpSoftwareLimitTest(unittest.TestCase):
         self.assertEqual(setting.poll(), {})
         with self.assertRaises(LimitViolationException):
             self.command("system/axis/move_abs", axis=0, position=90)
-        pp = self.command("system/axis/move_abs", axis=0, position=75)
+        pp = self.command("system/axis/move_abs", axis=0, position=75, profile_velocity=1)
         with self.assertRaises(OperationConflictException):
             self.command("system/axis/param_write", axis=0, index=0x607D, subindex=2,
                          data_type="int32", value=70000)

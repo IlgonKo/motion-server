@@ -1,4 +1,4 @@
-from motion_server.app.axis_parameters import software_limit_job_key
+from motion_server.app.axis_parameters import PROFILE_RAMPS, profile_job_key, software_limit_job_key
 from motion_server.app.cyclic_sdo import sdo_call, submit_sdo
 from motion_server.control.axis_units import (
     axis_motion_api_to_drive,
@@ -191,7 +191,7 @@ def update_axis_motion_limits_steps(
 def set_profile(message, runtime, state, client):
     return submit_sdo(
         runtime, set_profile_steps(message, runtime, state, client),
-        key="axis_settings", owner=client.get("id") if client else None,
+        key=profile_job_key(message["axis"]), owner=client.get("id") if client else None,
     )
 
 
@@ -323,6 +323,8 @@ def update_axis_profile_settings_steps(
     profile_velocity_pdo_mapped = (
         not is_pv_axis and profile_velocity_is_pdo_mapped(runtime, axis_index)
     )
+    for index in PROFILE_RAMPS:
+        runtime.axis_parameters.invalidate_profile_value(axis_index, index)
     try:
         if is_pv_axis:
             yield sdo_call(runtime.sdo.write_uint32,
@@ -361,7 +363,9 @@ def update_axis_profile_settings_steps(
         write_error = exc
 
     try:
-        readback = yield from profile.read_profile_settings_steps(runtime, axis_index)
+        readback = yield from profile.read_profile_settings_steps(
+            runtime, axis_index, require_jerk=profile_jerk is not None and write_error is None,
+        )
     except PROFILE_ACCESS_ERRORS as readback_error:
         if write_error is not None:
             raise write_error from readback_error

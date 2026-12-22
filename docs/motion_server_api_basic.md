@@ -548,17 +548,31 @@ Stop·Disable·Drive Fault·권한 상실·연결 종료·Bus 복구 이후에�
 절대 위치 이동:
 
 ```json
-{"cmd": "system/axis/move_abs", "axis": 0, "position": 50.0}
+{"cmd": "system/axis/move_abs", "axis": 0, "position": 50.0, "profile_velocity": 10.0}
 ```
 
 상대 위치 이동:
 
 ```json
-{"cmd": "system/axis/move_rel", "axis": 0, "distance": 10.0}
+{"cmd": "system/axis/move_rel", "axis": 0, "distance": 10.0, "profile_velocity": 10.0}
 ```
 
 PP의 `move_abs`·`move_rel` Success는 드라이브의 새 목표 접수 확인을 뜻한다.
 목표 도달은 기존 Feedback을 사용한다.
+
+PP 시작 시 속도(`0x6081:00`), 가속도(`0x6083:00`), 감속도(`0x6084:00`)는 **드라이브에
+적용할 정수값이 각각 1 이상**이어야 한다. 작은 양수도 단위 변환 후 0이 되면 거부된다.
+속도 인자를 생략하면 다음 RxPDO로 보낼 속도를 사용한다. 초기 속도가 0이면 이동 요청에
+`profile_velocity`를 지정하거나 먼저 `system/axis/profile`로 설정한다.
+
+- 요청 속도가 유효하지 않으면 `INVALID_ARGUMENT`, 기존 속도나 가감속이 0이거나 확인되지
+  않았으면 `INVALID_STATE`를 반환한다. 원인은 각각 `failure.details.reason` 또는
+  `failure.details.state`에서 확인한다.
+- `failure.details.operation_context`에 축 번호(`axis`), 항목(`field`), OD(`index`, `subindex`)를 담는다.
+  양수 조건 위반 시 `raw_value`에 비교한 값을 담고, 미확인 값은 `null`로 표시한다.
+  예를 들어 축 1의 감속도가 0이면 `axis=1`, `field=profile_deceleration`, `index=24708`,
+  `subindex=0`, `raw_value=0`이다.
+- 해당 축의 프로파일 쓰기 처리 중에는 `OPERATION_CONFLICT`를 반환한다. 설정 응답을 확인한 뒤 이동을 요청한다.
 
 PP는 접수 전에 최종 목표 위치를 축별 Software Position Limit과 비교한다.
 상대 이동은 현재 위치에 이동량을 더한 값을 검사한다. 하한과 상한은 허용한다.
@@ -621,8 +635,8 @@ Profile:
 > **구버전 CMMT-AS 호환성**
 > Motion Server는 PP Profile Jerk를 `0x60A4:01`로만 읽고 쓴다.
 > `0x60A4:00`에 Jerk 값을 제공하는 구버전 CMMT-AS에서는 이 기능을 지원하지 않는다.
-> 이 경우 기동 시 해당 축의 `profile_settings` 네 값이 모두 0으로 표시될 수 있다.
-> `profile_jerk`를 생략해도 설정 후 값을 다시 읽는 과정에서 `system/axis/profile`이 실패할 수 있다.
+> `0x60A4:01`이 없는 경우 읽은 속도·가속도·감속도는 유지하고 Jerk만 0으로 표시한다.
+> 이 장치의 `system/axis/profile` 요청에서는 `profile_jerk`를 생략한다. Jerk 쓰기 실패는 그대로 반환한다.
 
 Motion limits:
 
@@ -740,14 +754,17 @@ Examples:
 
 다축 절대 위치 이동:
 
-`positions`와 `distances`는 요청의 `axes` 순서에 맞춘다. 예를 들어 `axes=[1, 0]`이면
+`positions`, `distances`, `profile_velocities`는 요청의 `axes` 순서에 맞춘다. 예를 들어 `axes=[1, 0]`이면
 첫 번째 값은 축 1에, 두 번째 값은 축 0에 적용된다.
+공통 속도는 `profile_velocity`로 지정한다. 어느 한 PP 축이라도 프로파일 검사를 통과하지 못하면
+요청 전체를 거부한다. 다른 축도 새 속도와 목표를 적용하지 않으며 B4를 올리지 않는다.
 
 ```json
 {
   "cmd": "system/axes/move_abs",
   "axes": [0, 1],
-  "positions": [50.0, 20.0]
+  "positions": [50.0, 20.0],
+  "profile_velocities": [10.0, 5.0]
 }
 ```
 
@@ -757,7 +774,8 @@ Examples:
 {
   "cmd": "system/axes/move_rel",
   "axes": [0, 1],
-  "distances": [10.0, -5.0]
+  "distances": [10.0, -5.0],
+  "profile_velocity": 10.0
 }
 ```
 
@@ -1149,7 +1167,7 @@ authority_busy       다른 client가 authority를 갖고 있음
 5. system/axis/enable
 6. system/axis/home
 7. system/axis/mode -> pp
-8. system/axis/profile 또는 system/axis/motion_limits 설정
+8. system/axis/profile로 PP 속도·가속도·감속도 설정
 9. system/axis/move_abs
 10. system/feedback 또는 system/axis/status로 상태 확인
 11. system/authority/release

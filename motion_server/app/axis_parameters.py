@@ -11,6 +11,17 @@ from motion_server.app.runtime_parameters import (
 SOFTWARE_LIMIT_INDEX = 0x607D
 SOFTWARE_LIMIT_SUBINDICES = (1, 2)
 STARTUP_SOFTWARE_LIMITS = (-1_000_000, 1_000_000)
+# Preserve the public profile_settings order while tracking readback per OD.
+PROFILE_SUBINDICES = {0x6081: 0, 0x6083: 0, 0x6084: 0, 0x60A4: 1}
+PROFILE_RAMPS = (0x6083, 0x6084)
+
+
+def is_profile_parameter(index, subindex):
+    return index in PROFILE_SUBINDICES and subindex == PROFILE_SUBINDICES[index]
+
+
+def profile_job_key(axis):
+    return ("profile_settings", int(axis))
 
 
 def is_software_limit(index, subindex):
@@ -31,7 +42,6 @@ def software_limit_job_key(axis):
 class AxisParameterValues:
     user_position_unit: int | None
     converting_unit_exponents: list | None
-    profile_settings: list
     motion_limits: list
     axis_metadata: dict
 
@@ -43,17 +53,20 @@ class AxisParameterRuntimeCache:
         self.parameter_cache = parameter_cache or RuntimeParameterCache()
         self.axes = [
             AxisParameterValues(
-                None, None, [0.0] * 4, [0.0] * 4, {}
+                None, None, [0.0] * 4, {}
             )
             for _ in range(int(axis_count))
         ]
         self._limit_keys = {}
+        self._profile_keys = {}
         for axis_index in range(int(axis_count)):
             for definition in axis_parameter_definitions(axis_index):
                 self.parameter_cache.register(definition)
                 address = definition.address
                 if is_software_limit(address.index, address.subindex):
                     self._limit_keys[axis_index, address.subindex] = definition.key
+                elif is_profile_parameter(address.index, address.subindex):
+                    self._profile_keys[axis_index, address.index] = definition.key
 
     def update_axis(
         self,
@@ -82,11 +95,8 @@ class AxisParameterRuntimeCache:
         if software_position_limits is not None:
             self.update_software_limits(axis_index, software_position_limits)
         if profile_settings is not None:
-            values.profile_settings = list(profile_settings)
-            self.parameter_cache.update(
-                axis_parameter_key(axis_index, "profile_settings"),
-                list(values.profile_settings),
-            )
+            for index, value in zip(PROFILE_SUBINDICES, profile_settings, strict=True):
+                self.update_profile_value(axis_index, index, value)
         if motion_limits is not None:
             values.motion_limits = list(motion_limits)
             self.parameter_cache.update(
@@ -100,6 +110,20 @@ class AxisParameterRuntimeCache:
                 dict(values.axis_metadata),
                 source="runtime_projection",
             )
+
+    def update_profile_value(self, axis, index, value, *, source="device_readback"):
+        self.parameter_cache.update(self._profile_keys[axis, index], value, source=source)
+
+    def invalidate_profile_value(self, axis, index):
+        self.parameter_cache.invalidate(
+            self._profile_keys[axis, index], "Profile write awaiting readback",
+        )
+
+    def profile_value(self, axis, index, *, require_valid=True):
+        entry = self.parameter_cache.get(self._profile_keys[axis, index])
+        if entry is None or (require_valid and not entry.valid):
+            return None
+        return entry.value
 
     def update_software_limit(self, axis, subindex, value, *, source="device_readback"):
         self.parameter_cache.update(self._limit_keys[axis, subindex], value, source=source)
@@ -127,6 +151,8 @@ class AxisParameterRuntimeCache:
         for field in selected_fields:
             if field == "software_position_limits":
                 keys.extend(self._limit_keys[axis_index, sub] for sub in SOFTWARE_LIMIT_SUBINDICES)
+            elif field == "profile_settings":
+                keys.extend(self._profile_keys[axis_index, index] for index in PROFILE_SUBINDICES)
             else:
                 keys.append(axis_parameter_key(axis_index, field))
         return tuple(self.parameter_cache.invalidate(key, error) for key in keys)
@@ -163,7 +189,10 @@ class AxisParameterRuntimeCache:
 
     @property
     def profile_settings(self):
-        return [axis.profile_settings for axis in self.axes]
+        return [
+            [self.profile_value(axis, index, require_valid=False) or 0.0 for index in PROFILE_SUBINDICES]
+            for axis in range(len(self.axes))
+        ]
 
     @property
     def motion_limits(self):
@@ -231,20 +260,15 @@ def axis_parameter_definitions(axis_index):
             refresh_on_recovery=True,
             used_by=("software_limit", "status"),
         ) for subindex in SOFTWARE_LIMIT_SUBINDICES),
-        RuntimeParameterDefinition(
-            key=axis_parameter_key(axis_index, "profile_settings"),
-            address=RuntimeParameterAddress(
-                "axis",
-                axis_index,
-                "ethercat_od_group",
-                role="profile_settings",
+        *(runtime_parameter_definition(
+            RuntimeParameterAddress(
+                "axis", axis_index, "ethercat_od", index=index, subindex=subindex,
             ),
-            name="Profile settings",
-            data_type="float[]",
+            data_type="uint32",
             refresh_on_startup=True,
             refresh_on_recovery=True,
             used_by=("command_default", "status", "rxpdo_projection"),
-        ),
+        ) for index, subindex in PROFILE_SUBINDICES.items()),
         RuntimeParameterDefinition(
             key=axis_parameter_key(axis_index, "motion_limits"),
             address=RuntimeParameterAddress(

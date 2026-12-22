@@ -58,8 +58,9 @@ value = [max_velocity, max_acceleration, max_deceleration, max_jerk], valid=true
 ```
 
 `0x607F:00`처럼 단일 OD로 쪼개진 모든 하위 parameter를 아직 개별 definition으로 분해하지는
-않았다. 1차 구현에서는 기존 projection 단위인 `profile_settings`, `motion_limits` 같은 묶음도
-하나의 runtime parameter value로 다룬다.
+않았다. `motion_limits`는 하나의 runtime parameter value로 다룬다.
+[TD-062](TD-062-pp-profile-validation.md)에서 `profile_settings`는 OD별 값과 유효성을 관리하고
+상태 응답에 기존 순서로 조합한다. 직접 가감속 OD를 조회하거나 쓰면 PP 검사에도 같은 값이 반영된다.
 
 ### 현재 Startup 경로
 

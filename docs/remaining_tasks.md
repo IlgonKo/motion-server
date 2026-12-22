@@ -1175,3 +1175,13 @@ Tech Debt 상태 값은 `open`, `in_progress`, `complete`를 사용한다.
   - 중간 B15 OFF 누락과 Start 처리 지연을 각각 검증해 무기한 대기와 조기 복원을 방지한다.
   - 실축·가상축에서 Homing 상태 조합과 오류·취소 처리를 확인하고 기존 API 및 비동기 시작 절차를 유지한다.
 - 상세: [TD-061 기술 명세](tasks/td/TD-061-homing-statusword-mode-restore.md)
+
+### TD-062 PP 운전 시작 전 프로파일 유효성 검사
+
+- 상태: `complete`
+- 우선순위: 높음
+- 관련 작업: TD-025, TD-053, TD-060
+- 요약: 절대·상대 이동에서 PP 대상 축의 속도·가속도·감속도를 드라이브 단위로 검사한다.
+  한 축이라도 0이거나 미확인 상태이면 B4 전송 전에 요청 전체를 거부하고 축과 원인을 반환한다.
+- 검증: 2026-12-22 Windows 내장 Mock 및 TCP에서 다축 거부, 정상 지령 및 기존 정지 정책을 확인했다.
+- 상세: [TD-062 기술 명세](tasks/td/TD-062-pp-profile-validation.md)

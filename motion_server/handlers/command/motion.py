@@ -1,4 +1,4 @@
-from motion_server.app.axis_parameters import software_limit_job_key
+from motion_server.app.axis_parameters import profile_job_key, software_limit_job_key
 from motion_server.device_manager.profile_access import axis_device_profile
 from motion_server.control.axis_units import (
     axis_motion_api_to_drive,
@@ -24,7 +24,9 @@ from motion_server.api import (
     require_uint32,
     selected_axes,
 )
-from motion_server.failure import InvalidStateException, LimitViolationException, OperationConflictException
+from motion_server.failure import (
+    InvalidArgumentException, InvalidStateException, LimitViolationException, OperationConflictException,
+)
 
 
 def unreferenced_axes(runtime, axes):
@@ -49,6 +51,31 @@ def require_pp_position_limits(runtime, axes, positions, command):
             raise LimitViolationException(
                 f"axis {axis} target_position", positions[axis], minimum=lower, maximum=upper,
             )
+
+
+def require_pp_profiles(runtime, axes, velocities, command):
+    scheduler = getattr(runtime, "cyclic_sdo", None)
+    for axis in axes:
+        if scheduler is not None and scheduler.has_pending_write(profile_job_key(axis)):
+            raise OperationConflictException(command, f"axis {axis} profile_write_pending")
+        # PP requires 0x6081 in RxPDO. B4 will latch the next output value.
+        velocity = velocities.get(axis, runtime.slaves[axis].rxpdo.profile_velocity)
+        for field, index, value in (
+            ("profile_velocity", 0x6081, velocity),
+            ("profile_acceleration", 0x6083, runtime.axis_parameters.profile_value(axis, 0x6083)),
+            ("profile_deceleration", 0x6084, runtime.axis_parameters.profile_value(axis, 0x6084)),
+        ):
+            if value is not None and value > 0:
+                continue
+            reason = "profile_unconfirmed" if value is None else "profile_must_be_positive"
+            if index == 0x6081 and axis in velocities:
+                error = InvalidArgumentException(field, reason, public_value=value)
+            else:
+                error = InvalidStateException(command, reason)
+            error.operation_context = {
+                "axis": axis, "field": field, "index": index, "subindex": 0, "raw_value": value,
+            }
+            raise error
 
 
 def command_position_axes(message, runtime, state, axes, positions, client):
@@ -80,10 +107,12 @@ def command_position_axes(message, runtime, state, axes, positions, client):
         require_pp_position_limits(runtime, pp_axes, positions, command)
 
     velocities = move_profile_velocity_values(message, runtime, state, axes)
+    require_pp_profiles(runtime, pp_axes, velocities, command)
 
     def apply_pp():
-        # A direct OD read may have refreshed the limits during the initial ACK clear.
+        # Direct OD reads can refresh the cache during the initial ACK clear.
         require_pp_position_limits(runtime, pp_axes, positions, command)
+        require_pp_profiles(runtime, pp_axes, velocities, command)
         apply_move_profile_velocity(runtime, velocities, pp_axes)
         for axis in pp_axes:
             state["target_positions"][axis] = positions[axis]
@@ -241,10 +270,7 @@ def move_profile_velocity_values(message, runtime, state, axes):
             for value in message.get("profile_velocities", [])
         ]
         if len(values) != len(axes):
-            raise ValueError(
-                "profile_velocities count must match selected axes. "
-                f"axes={len(axes)} values={len(values)}"
-            )
+            raise InvalidArgumentException("profile_velocities", "count must match selected axes")
     else:
         values = [float(message.get("profile_velocity")) for _axis in axes]
 
@@ -252,7 +278,16 @@ def move_profile_velocity_values(message, runtime, state, axes):
     for axis, velocity in zip(axes, values):
         raw = axis_motion_api_to_drive(state, axis, velocity)
         if runtime.slaves[axis].rxpdo.has_field("profile_velocity"):
-            raw = require_uint32(raw, f"axis {axis} profile_velocity")
+            try:
+                raw = require_uint32(raw, f"axis {axis} profile_velocity")
+            except (ValueError, OverflowError) as exc:
+                error = InvalidArgumentException(
+                    "profile_velocity", "outside uint32 drive range", public_value=velocity,
+                )
+                error.operation_context = {
+                    "axis": axis, "field": "profile_velocity", "index": 0x6081, "subindex": 0,
+                }
+                raise error from exc
         velocities[axis] = raw
     return velocities
 
@@ -260,7 +295,7 @@ def move_profile_velocity_values(message, runtime, state, axes):
 def apply_move_profile_velocity(runtime, velocities, axes):
     for axis in axes:
         if axis in velocities:
-            runtime.axis_parameters.profile_settings[axis][0] = velocities[axis]
+            runtime.axis_parameters.update_profile_value(axis, 0x6081, velocities[axis], source="motion_command")
             pdo = runtime.slaves[axis].rxpdo
             if pdo.has_field("profile_velocity"):
                 pdo.profile_velocity = velocities[axis]

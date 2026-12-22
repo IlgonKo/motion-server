@@ -1,4 +1,6 @@
-from motion_server.app.axis_parameters import is_software_limit, software_limit_job_key
+from motion_server.app.axis_parameters import (
+    PROFILE_RAMPS, is_profile_parameter, is_software_limit, profile_job_key, software_limit_job_key,
+)
 from motion_server.app.cyclic_sdo import SdoDelay, sdo_call, submit_sdo
 from motion_server.device_manager.profile_access import axis_device_profile
 from motion_server.api.decoder import public_command_name
@@ -115,11 +117,27 @@ def write_io_parameter(message, runtime, client):
     return _write_io_parameter(message, runtime, client)
 
 
+def _axis_parameter_job_key(axis, index, subindex):
+    if is_software_limit(index, subindex):
+        return software_limit_job_key(axis)
+    if is_profile_parameter(index, subindex):
+        return profile_job_key(axis)
+    return None
+
+
+def _cache_profile_od(runtime, axis, index, data_type, value, *, source="device_readback"):
+    if index == 0x6081 and runtime.slaves[axis].rxpdo.has_field("profile_velocity"):
+        # A direct SDO access cannot replace the cyclic velocity command.
+        return
+    if data_type in ("int32", "uint32", "udint"):
+        runtime.axis_parameters.update_profile_value(axis, index, value & 0xFFFFFFFF, source=source)
+
+
 def _read_axis_parameter(message, runtime):
     axis, index, subindex, data_type, length = parse_sdo_request(message, runtime)
     return submit_sdo(
         runtime, _read_axis_parameter_steps(message, runtime, axis, index, subindex, data_type, length),
-        key=software_limit_job_key(axis) if is_software_limit(index, subindex) else None,
+        key=_axis_parameter_job_key(axis, index, subindex),
     )
 
 
@@ -130,6 +148,8 @@ def _read_axis_parameter_steps(message, runtime, axis, index, subindex, data_typ
         if data_type in ("int32", "uint32", "udint"):
             signed = value - (1 << 32) if value >= (1 << 31) else value
             runtime.axis_parameters.update_software_limit(axis, subindex, signed)
+    elif is_profile_parameter(index, subindex):
+        _cache_profile_od(runtime, axis, index, data_type, value)
     else:
         update_runtime_parameter_cache(
             runtime,
@@ -149,7 +169,7 @@ def _write_axis_parameter(message, runtime, client=None):
     axis, index, subindex, data_type, _length = parse_sdo_request(message, runtime)
     return submit_sdo(
         runtime, _write_axis_parameter_steps(message, runtime, axis, index, subindex, data_type, _length),
-        key=software_limit_job_key(axis) if is_software_limit(index, subindex) else None,
+        key=_axis_parameter_job_key(axis, index, subindex),
         owner=client.get("id") if client else None,
     )
 
@@ -157,14 +177,22 @@ def _write_axis_parameter(message, runtime, client=None):
 def _write_axis_parameter_steps(message, runtime, axis, index, subindex, data_type, _length):
     value = required_sdo_write_value(message)
     limit = is_software_limit(index, subindex)
+    ramp = index in PROFILE_RAMPS and subindex == 0
     if limit:
         runtime.axis_parameters.invalidate_software_limit(axis, subindex)
+    elif ramp:
+        runtime.axis_parameters.invalidate_profile_value(axis, index)
     written = yield sdo_call(
         write_sdo_value, runtime.sdo, axis, index, subindex, data_type, value,
     )
     if limit:
         confirmed = yield sdo_call(runtime.sdo.read_int32, axis, index, subindex, retryable=True)
         runtime.axis_parameters.update_software_limit(axis, subindex, confirmed)
+    elif ramp:
+        confirmed = yield sdo_call(runtime.sdo.read_uint32, axis, index, subindex, retryable=True)
+        runtime.axis_parameters.update_profile_value(axis, index, confirmed)
+    elif is_profile_parameter(index, subindex):
+        _cache_profile_od(runtime, axis, index, data_type, written, source="device_write")
     else:
         update_runtime_parameter_cache(
             runtime,

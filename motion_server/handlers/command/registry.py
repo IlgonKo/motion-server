@@ -1,4 +1,4 @@
-from motion_server.app.axis_parameters import is_software_limit
+from motion_server.app.axis_parameters import PROFILE_RAMPS, is_software_limit
 from motion_server.control.pp_handshake import PpHandshake
 from motion_server.failure import InvalidRequestException, UnsupportedOperationException
 from motion_server.handlers.command.homing import start_homing
@@ -193,7 +193,8 @@ def handle_command(command_name, message, runtime, state, client):
                 raise OperationConflictException(command_name, "axis_motion_pending")
         elif command_name == "system/axis/software_position_limits" or (
             command_name == "system/axis/param_write"
-            and is_software_limit(message.get("index"), message.get("subindex"))
+            and (is_software_limit(message.get("index"), message.get("subindex"))
+                 or (message.get("index") in PROFILE_RAMPS and message.get("subindex", 0) == 0))
         ):
             axis = message.get("axis")
             operation = pending_motion.get(axis)

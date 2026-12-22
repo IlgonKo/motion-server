@@ -40,9 +40,9 @@ def receive(runtime):
         words = [cw for _, cw in runtime.pdo_feedback_commands]
         ack_cycles = ack_cycles + 1 if all(cw & 16 for cw in words) else 0
         gate = int((folder / "ack-limit").read_text())
+        if any(cw & 16 for cw in words) and (gate < 0 or (folder / "guard-profile").exists()):
+            (folder / "invalid-start").touch()
         if gate < 0:
-            if any(cw & 16 for cw in words):
-                (folder / "invalid-start").touch()
             runtime.slaves[1].txpdo.statusword |= 1 << 12
         elif ack_cycles and ack_cycles <= gate:
             runtime.slaves[1].txpdo.statusword &= ~(1 << 12)
@@ -154,6 +154,32 @@ MOTION_SERVER_STATUS_LOGS=1
             request("system/axis/software_position_limits", axis=axis,
                     negative_limit=initial[2 * axis], positive_limit=initial[2 * axis + 1])
 
+    def check_profiles(self, folder, owner, request):
+        guard = folder / "guard-profile"
+        guard.touch()
+        request("system/axis/profile", axis=1, profile_velocity=2, profile_deceleration=0)
+        before = request("system/axes/status")
+        for fields, code, axis, index in (
+            (dict(cmd="system/axis/move_abs", axis=0, position=1), "INVALID_STATE", 0, 0x6081),
+            (dict(cmd="system/axes/move_abs", axes=[0, 1], positions=[1, 2], profile_velocity=5),
+             "INVALID_STATE", 1, 0x6084),
+            (dict(cmd="system/axes/move_rel", axes=[0, 1], distances=[1, 2], profile_velocities=[5, .1]),
+             "INVALID_ARGUMENT", 1, 0x6081),
+        ):
+            reply = owner.request(fields)
+            self.assertEqual(reply["failure"]["code"], code, reply)
+            reason_field = "reason" if code == "INVALID_ARGUMENT" else "state"
+            self.assertEqual(reply["failure"]["details"][reason_field], "profile_must_be_positive")
+            context = reply["failure"]["details"]["operation_context"]
+            self.assertEqual((context["axis"], context["index"], context["raw_value"]), (axis, index, 0))
+            after = request("system/axes/status")
+            self.assertEqual(owner.responses.count(reply["request_id"]), 1)
+            for field in ("actual_positions", "target_positions", "profile_settings", "motion_idle"):
+                self.assertEqual(after[field], before[field])
+        request("system/axis/profile", axis=1, profile_deceleration=1000)
+        self.assertFalse((folder / "invalid-start").exists())
+        guard.unlink()
+
     def execute_scenarios(self, folder, owner, observer):
         def request(command, **params):
             reply = owner.request(dict(cmd=command, **params))
@@ -166,6 +192,7 @@ MOTION_SERVER_STATUS_LOGS=1
         time.sleep(.14)
         self.assertEqual(request("system/axes/status")["motion_idle"], [True, True])
         self.check_software_limits(owner, request)
+        self.check_profiles(folder, owner, request)
         # Leave several feedback periods between PP acceptance and arrival.
         sample_start = len(observer.idle_samples)
         request("system/axis/move_abs", axis=0, position=1.0, profile_velocity=2)
