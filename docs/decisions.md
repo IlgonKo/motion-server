@@ -1307,7 +1307,7 @@ Device Profile + ESI
     모든 구성 Axis의 motion target을 정리하고 즉시 Disable하여 Quick Stop으로 전환한다.
   - 정상 release의 Stop과 비정상 연결 종료의 Disable 모두 Axis Enabled/Disabled 혼합 상태 때문에 전체
     처리를 건너뛰지 않고 모든 구성 Axis에 적용을 시도한다.
-  - 명시적 release는 Stop 적용 후 authority를 `releasing` 상태로 유지하며, Feedback에서 모든 구성 Axis의
+  - 버스 연결 중 명시적 release는 Stop 적용 후 authority를 `releasing` 상태로 유지하며, Feedback에서 모든 구성 Axis의
     Standstill을 확인한 뒤에만 authority를 해제하고 release를 완료한다. 대기 중에는 새 motion command를
     거부한다.
   - Standstill 대기 timeout은 2초다. 일부 Axis의 Stop 적용 실패 또는 2초 안에 모든 Axis Standstill을
@@ -1317,6 +1317,10 @@ Device Profile + ESI
     유지하고 실패 대상과 단계를 보고하여 새 client의 authority 획득을 막는다.
   - Standstill 대기는 server cyclic/feedback 처리를 막지 않는 비동기 상태 전이로 구현한다. 대기 중 owner
     연결이 종료되면 정상 release를 중단하고 비정상 연결 종료의 전체 Axis Disable/Quick Stop으로 전환한다.
+  - [TD-063](tasks/td/TD-063-bus-disconnected-authority-release.md)에서 EtherCAT 단절 시의 예외를 추가했다.
+    반납을 요청할 때 이미 `bus_disconnected`이거나 정지 확인 중 이 상태가 되면 서버의 축 지령과 예약을
+    정리하고 제어권을 반납한다. `release_mode=bus_disconnected`는 실제 정지를 확인할 수 없음을 알린다.
+    버스 단절만으로 연결 중인 owner의 제어권을 회수하지 않는다.
   - owner 연결 종료에서는 client가 더 이상 복구 조치를 수행할 수 없으므로 Axis별 target 정리 또는
     Disable 일부가 실패해도 나머지 Axis 처리를 계속하고 authority와 connection을 반드시 정리하며 실패를
     Diagnostic에 남긴다.

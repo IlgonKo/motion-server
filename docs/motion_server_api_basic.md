@@ -149,6 +149,18 @@ available             owner가 없는 free 상태인지 여부
 
 `available=false`는 반드시 제어 불가를 뜻하지 않는다. `owned_by_this_client=true`이면 현재 client가 제어권을 가진 상태이다.
 
+`system/authority/release`의 성공 응답에서 `data.release_mode`로 반납 방식을 확인한다.
+
+| 값 | 의미 |
+| --- | --- |
+| `controlled_stop` | 정상 반납. 운전 중인 서버에서는 Stop 후 모든 구성 축의 정지를 확인한다. 초기화 실패 등 축이 없는 경우에는 바로 반납한다. |
+| `quick_stop_fallback` | Stop 적용 실패 또는 2초 내 정지 미확인으로 Disable/Quick Stop을 적용했다. 원인은 `data.fallback_reason`에 담는다. |
+| `bus_disconnected` | 반납 요청 전 또는 정지 확인 중 EtherCAT이 단절돼 서버 내부 지령과 예약을 정리하고 반납했다. 실제 축의 정지는 확인되지 않았다. |
+
+버스가 단절된 상태에서도 반납 후에는 `owner=null`, `available=true`가 된다. 이때 피드백의
+`process_data_valid`와 각 축의 `motion_idle`은 계속 `false`다. 재연결이나 재시작을 실행하려면 먼저
+`system/authority/request`로 제어권을 획득해야 한다.
+
 ## Status and Feedback
 
 ### system/feedback

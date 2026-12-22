@@ -8,7 +8,10 @@ from motion_server.api.encoder import (
     send_client_message,
     success_response,
 )
+from motion_server.app.axis_preparation import clear_axis_controlwords
+from motion_server.app.session import ServerRuntimeState
 from motion_server.app.state import inactive_trajectory_state
+from motion_server.control.axis_operations import clear_axis_velocity_command
 from motion_server.control.motion_admission import cancel_motion_operations
 from motion_server.diagnostic import (
     AUTHORITY_RELEASE_FALLBACK,
@@ -51,12 +54,41 @@ def release_payload(*, mode="controlled_stop", fallback_reason=None):
     return payload
 
 
+def _bus_disconnected(state):
+    session = state.get("server_session")
+    return session is not None and session.runtime_state is ServerRuntimeState.BUS_DISCONNECTED
+
+
+def _release_without_bus(runtime, state):
+    # The bus loss handler cancelled Jog and Homing. Discard retained outputs
+    # locally. The last position is a neutral target, never evidence of rest.
+    axes = range(len(runtime.slaves))
+    cancel_motion_operations(runtime, state, axes, "bus_disconnected")
+    state["trajectory"] = inactive_trajectory_state("bus_disconnected")
+    clear_axis_controlwords(runtime)
+    for axis in axes:
+        clear_axis_velocity_command(runtime, axis)
+    if axes:
+        state["target_positions"] = runtime.hold_axes(state["target_positions"], axes)
+
+    owner = state["command_authority_owner"]
+    state["command_authority_owner"] = None
+    state["authority_release"] = None
+    payload = release_payload(mode="bus_disconnected")
+    payload["message"] = "Command authority released with bus disconnected. Axis standstill is unconfirmed."
+    _log(runtime, f"{payload['message']} client={owner}")
+    return payload
+
+
 def begin_authority_release(message, client, state, runtime):
     owner = state.get("command_authority_owner")
     if owner != client["id"]:
         if owner is None:
             raise AuthorityRequiredException()
         raise AuthorityBusyException(owner)
+
+    if _bus_disconnected(state):
+        return _release_without_bus(runtime, state)
 
     if runtime is None or not getattr(runtime, "slaves", None):
         state["command_authority_owner"] = None
@@ -109,6 +141,11 @@ def process_pending_authority_release(runtime, state, *, now=None):
     if state.get("command_authority_owner") != pending["owner"]:
         state["authority_release"] = None
         return False
+
+    if _bus_disconnected(state):
+        payload = _release_without_bus(runtime, state)
+        send_client_message(pending["client"], success_response(pending["context"], payload))
+        return True
 
     if all_axes_standstill(runtime, after_cycle=pending["after_cycle"]):
         state["command_authority_owner"] = None

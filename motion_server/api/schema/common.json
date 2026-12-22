@@ -130,7 +130,8 @@
         "granted": {"type": "boolean"},
         "message": {"type": "string"},
         "release_mode": {
-          "enum": ["controlled_stop", "quick_stop_fallback"]
+          "enum": ["controlled_stop", "quick_stop_fallback", "bus_disconnected"],
+          "description": "bus_disconnected releases authority locally. Physical standstill is unconfirmed."
         },
         "fallback_reason": {
           "enum": ["stop_failed", "standstill_timeout"]

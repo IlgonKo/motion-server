@@ -1185,3 +1185,13 @@ Tech Debt 상태 값은 `open`, `in_progress`, `complete`를 사용한다.
   한 축이라도 0이거나 미확인 상태이면 B4 전송 전에 요청 전체를 거부하고 축과 원인을 반환한다.
 - 검증: 2026-12-22 Windows 내장 Mock 및 TCP에서 다축 거부, 정상 지령 및 기존 정지 정책을 확인했다.
 - 상세: [TD-062 기술 명세](tasks/td/TD-062-pp-profile-validation.md)
+
+### TD-063 EtherCAT 단절 시 제어권 반납 대기 해소
+
+- 상태: `complete`
+- 우선순위: 높음
+- 관련 작업: TD-038, DEC-050, RF-005
+- 요약: 버스 단절 전후의 반납 요청이 정지 피드백을 무기한 기다려 재시작·재연결이 막히는 문제를 해결한다.
+  제어권 반납 성공과 축 정지 미확인을 구분한다.
+- 검증: 2026-12-22 Windows 내장 Mock TCP로 반납 전·대기 중 단절과 제어권 재획득 후 재연결·재시작을 확인했다.
+- 상세: [TD-063 기술 명세](tasks/td/TD-063-bus-disconnected-authority-release.md)

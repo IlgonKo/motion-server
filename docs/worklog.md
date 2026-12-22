@@ -6,6 +6,15 @@
 
 ## 2026-12-22
 
+### TD-063 EtherCAT 단절 시 제어권 반납 대기 해소
+
+- [TD-063](tasks/td/TD-063-bus-disconnected-authority-release.md)에 HMI1에서 재시작이 거부된 경위와
+  제어권 반납이 끝나지 않은 원인을 기록했다.
+- 버스가 이미 단절됐거나 반납 대기 중 단절되면 새 PDO를 기다리지 않고 서버 내부 지령을 정리한다.
+  `release_mode=bus_disconnected`로 제어권 반납과 실제 정지 미확인을 전달한다.
+- Windows 내장 Mock TCP에서 두 경우 모두 제어권을 다시 획득한 뒤 각각 재연결과 재시작에 성공했다.
+  Python 회귀 시험 856건 통과, Bash 전용 1건 제외. API 문서 검사 및 `git diff --check` 통과.
+
 ### TD-062 PP 운전 시작 전 프로파일 유효성 검사
 
 - [TD-062](tasks/td/TD-062-pp-profile-validation.md)에 F-KR CMMT FMU의 속도 0 지령 문제와

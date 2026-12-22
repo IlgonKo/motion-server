@@ -18,6 +18,10 @@ explicit release는 controlled Stop을 적용하고 Axis의 Enabled 상태를 �
 
 ## 공개 계약
 
+아래 정지 확인과 Quick Stop 규칙은 EtherCAT 연결 중에 적용한다. 반납 요청 전이나 대기 중에
+버스가 단절되면 [TD-063](TD-063-bus-disconnected-authority-release.md)에 따라 서버 내부 지령을
+정리하고 제어권을 해제하며 실제 정지를 확인할 수 없음을 응답한다.
+
 ### 명시적 정상 해제
 
 - owner가 `system/authority/release`를 호출하면 authority를 해제하기 전에 모든 구성 Axis에 mode별 Stop을

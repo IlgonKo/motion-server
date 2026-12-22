@@ -3,10 +3,15 @@ import unittest
 from types import SimpleNamespace
 
 from motion_server.api.deferred import DeferredResponse
+from motion_server.api.schema_loader import api_contracts
 from motion_server.app.client_transport import close_client
+from motion_server.app.initialization import InitializationStatus
+from motion_server.app.recovery import mark_bus_disconnected
+from motion_server.app.session import ServerRuntimeState, ServerSession
 from motion_server.app.standstill import StandstillFeedback
 from motion_server.diagnostic import DiagnosticManager
-from motion_server.failure import PartialFailure
+from motion_server.failure import AuthorityBusyException, AuthorityRequiredException, PartialFailure
+from motion_server.handlers.status.server_health import process_data_is_valid
 from motion_server.app.authority_release import (
     begin_authority_release,
     process_pending_authority_release,
@@ -28,8 +33,8 @@ class Runtime:
                 txpdo=SimpleNamespace(statusword=value, actual_position=float(index + 1),
                                       mode_of_operation_display=3, actual_velocity=50 if value & 0x0100 else 0),
                 rxpdo=SimpleNamespace(
-                    controlword=0x000F, target_velocity=100,
-                    has_field=lambda field: field == "target_velocity",
+                    controlword=0x000F, target_velocity=100, velocity_offset=23,
+                    has_field=lambda field: field in ("target_velocity", "velocity_offset"),
                 ),
             )
             for index, value in enumerate(statuswords)
@@ -38,6 +43,9 @@ class Runtime:
         self.velocity_commands = {}
         self.pdo_command_boundary = 0
         self.standstill = StandstillFeedback(len(self.slaves), clock=lambda: self.pdo_command_boundary * .01)
+
+    def close(self):
+        self.standstill.invalidate(self.pdo_command_boundary)
 
     def frame(self, *, valid=True):
         self.pdo_command_boundary += 1
@@ -90,6 +98,75 @@ def buffered_response(active_client):
 
 
 class AuthorityReleaseShutdownTest(unittest.TestCase):
+    def disconnect_bus(self, runtime, active_state):
+        active_state["server_session"] = ServerSession(
+            InitializationStatus.ready(), runtime=runtime,
+            diagnostic_manager=active_state["diagnostic_manager"],
+        )
+        mark_bus_disconnected(active_state, OSError("cable removed"))
+
+    def test_disconnected_release_clears_local_motion_without_confirming_stop(self):
+        runtime = Runtime([0x0127, 0x0027])
+        active_state = state()
+        active_state["trajectory"] = {"active": True, "axes": [1]}
+        active_state["_motion_reservations"] = {0: object(), 1: object()}
+        runtime.slaves[1].rxpdo.controlword = 0x001F
+        self.disconnect_bus(runtime, active_state)
+        self.assertEqual(active_state["command_authority_owner"], 1)
+        with self.assertRaises(AuthorityBusyException):
+            begin_authority_release({}, client(2), active_state, runtime)
+        self.assertEqual(runtime.slaves[0].rxpdo.target_velocity, 100)
+
+        data = begin_authority_release(
+            {"cmd": "system/authority/release"}, client(), active_state, runtime,
+        )
+
+        self.assertEqual(data["release_mode"], "bus_disconnected")
+        self.assertIn("unconfirmed", data["message"])
+        self.assertNotIn("fallback_reason", data)
+        self.assertTrue(data["available"])
+        self.assertIsNone(active_state["command_authority_owner"])
+        self.assertIsNone(active_state["authority_release"])
+        self.assertFalse(active_state["_motion_reservations"])
+        self.assertFalse(active_state["trajectory"]["active"])
+        self.assertEqual(active_state["target_positions"], [1.0, 2.0])
+        self.assertEqual(runtime.velocity_commands, {0: 0.0, 1: 0.0})
+        for axis in runtime.slaves:
+            self.assertEqual(axis.rxpdo.controlword, 0)
+            self.assertEqual(axis.rxpdo.target_velocity, 0)
+            self.assertEqual(axis.rxpdo.velocity_offset, 0)
+        self.assertFalse(process_data_is_valid(active_state))
+        self.assertIs(active_state["server_session"].runtime_state, ServerRuntimeState.BUS_DISCONNECTED)
+        self.assertEqual(
+            [s.definition.code for s in active_state["diagnostic_manager"].active_statuses()],
+            ["BUS_CONNECTION_LOST"],
+        )
+        with self.assertRaises(AuthorityRequiredException):
+            begin_authority_release({}, client(), active_state, runtime)
+
+    def test_bus_loss_during_release_completes_once_even_after_deadline(self):
+        runtime = Runtime([0x0127, 0x0127])
+        active_state = state()
+        owner = client()
+        command = "system/authority/release"
+        result = begin_authority_release(
+            {"cmd": command, "request_id": "release-2"}, owner, active_state, runtime,
+        )
+        self.assertIsInstance(result, DeferredResponse)
+        deadline = active_state["authority_release"]["deadline"]
+        self.disconnect_bus(runtime, active_state)
+        runtime.standstill = None  # The disconnected path cannot use PDO evidence.
+        self.assertTrue(process_pending_authority_release(runtime, active_state, now=deadline + 1))
+        self.assertFalse(process_pending_authority_release(runtime, active_state, now=deadline + 2))
+        response = buffered_response(owner)
+        api_contracts().response_validator(command).validate(response)
+        self.assertEqual(response["request_id"], "release-2")
+        self.assertEqual(response["result"], "success")
+        self.assertEqual(response["data"]["release_mode"], "bus_disconnected")
+        self.assertIsNone(active_state["command_authority_owner"])
+        self.assertIsNone(active_state["authority_release"])
+        self.assertFalse(active_state["_motion_reservations"])
+
     def test_release_waits_for_all_axes_standstill_and_keeps_owner(self):
         runtime = Runtime([0x0127, 0x0027])
         active_client = client()

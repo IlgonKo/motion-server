@@ -387,6 +387,11 @@ def run_bus_disconnected_loop(
 
         for client in list(clients):
             try:
+                # Finish a release interrupted by bus loss before the owner's
+                # next request, under the usual per-client socket error handling.
+                pending = state.get("authority_release")
+                if pending and pending.get("client") is client:
+                    process_pending_authority_release(runtime, state)
                 if not service_client(client, runtime, state, dispatch_message):
                     close_client(client, runtime, state)
                     clients.remove(client)

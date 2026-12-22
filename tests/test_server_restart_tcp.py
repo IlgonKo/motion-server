@@ -37,6 +37,13 @@ def update(self, runtime, **kwargs):
         raise CommunicationException('test_bus_disconnected')
     return monitor_update(self, runtime, **kwargs)
 server.RuntimeDiagnosticMonitor.update = update
+dispatch = server.dispatch_message
+def disconnect_during_release(message, runtime, state, client):
+    result = dispatch(message, runtime, state, client)
+    if state.get('authority_release') and (root/'interrupt-release').exists():
+        (root/'interrupt-release').rename(root/'disconnect-bus')
+    return result
+server.dispatch_message = disconnect_during_release
 save = ParameterStore.save
 def slow_save(self, *args):
     (root/'saving').touch()
@@ -92,6 +99,22 @@ PYSOEM_CYCLE_TIME=0.01
                 def assert_prepared():
                     status = request('system/axis/status', axis=0)
                     self.assertEqual(status['statusword'] & 0x006F, 0x0023, status)
+                def release_and_reacquire(recovery_command):
+                    released = request('system/authority/release')
+                    self.assertEqual(released['release_mode'], 'bus_disconnected')
+                    self.assertTrue(request('system/authority/status')['available'])
+                    end = time.monotonic() + 3
+                    while True:
+                        frame = client.get_feedback(timeout=3)
+                        if (frame['server_health']['runtime_state'] == 'bus_disconnected'
+                                and frame['command_authority']['available']):
+                            break
+                        self.assertLess(time.monotonic(), end)
+                    self.assertFalse(frame['process_data_valid'])
+                    self.assertEqual(frame['motion_idle'], [False])
+                    denied = client.request({'cmd': recovery_command})
+                    self.assertEqual(denied['failure']['code'], 'AUTHORITY_REQUIRED', denied)
+                    self.assertTrue(request('system/authority/request')['granted'])
                 def sessions():
                     path = root/'sessions.jsonl'
                     return [json.loads(s) for s in path.read_text().splitlines()] if path.exists() else []
@@ -118,8 +141,15 @@ PYSOEM_CYCLE_TIME=0.01
                     while request('system/server/status')['runtime_state'] != 'bus_disconnected':
                         self.assertLess(time.monotonic(), end)
                         time.sleep(.01)
+                    self.assertTrue(request('system/authority/status')['owned_by_this_client'])
+                    release_and_reacquire('system/bus/reconnect')
                     request('system/bus/reconnect')
                     assert_prepared()
+                    # Lose the bus after Stop was queued, before fresh PDO confirmation.
+                    (root/'interrupt-release').touch()
+                    release_and_reacquire('system/server/restart')
+                    restart()
+                    request('system/authority/request')
                     request('system/axis/param_write', axis=0, index=0x6083, subindex=0, data_type='uint32', value=2233)
                     with concurrent.futures.ThreadPoolExecutor(1) as pool:
                         pending = pool.submit(client.request, {'cmd':'system/axis/param_save', 'axis':0})
